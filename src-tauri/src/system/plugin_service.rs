@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 use serde::{Deserialize, Serialize};
 
 // Windows API: ShellExecuteW for UAC elevation
@@ -252,7 +251,7 @@ pub fn start_service(plugin_id: &str) -> Result<PluginServiceStatus, String> {
             use std::os::windows::ffi::OsStrExt;
             
             let exe_path = canon_exe.to_string_lossy();
-            let args_str: String = svc.args.iter().flat_map(|a| {
+            let args_str: String = svc.args.iter().map(|a| {
                 // Quote arguments containing spaces
                 if a.contains(' ') || a.contains('"') {
                     format!(" \"{}\"", a.replace('"', "\"\""))
@@ -261,15 +260,16 @@ pub fn start_service(plugin_id: &str) -> Result<PluginServiceStatus, String> {
                 }
             }).collect();
             
-            let exe_wide: Vec<u16> = OsStr::new(&*exe_path).encode_wide().collect();
-            let args_wide: Vec<u16> = OsStr::new(&args_str).encode_wide().collect();
-            let dir_wide: Vec<u16> = OsStr::new(working_dir.to_string_lossy().as_ref()).encode_wide().collect();
+            let exe_wide: Vec<u16> = OsStr::new(&*exe_path).encode_wide().chain(Some(0)).collect();
+            let args_wide: Vec<u16> = OsStr::new(&args_str).encode_wide().chain(Some(0)).collect();
+            let dir_wide: Vec<u16> = OsStr::new(working_dir.to_string_lossy().as_ref()).encode_wide().chain(Some(0)).collect();
+            let operation: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
             
             // ShellExecuteW with "runas" verb triggers UAC elevation prompt
             let result = unsafe {
                 ShellExecuteW(
                     std::ptr::null_mut(),       // hwnd
-                    "runas\0" as *const u16,     // lpOperation (UAC elevation)
+                    operation.as_ptr(),         // lpOperation (UAC elevation)
                     &exe_wide[0],                // lpFile
                     if args_wide.is_empty() { std::ptr::null() } else { &args_wide[0] }, // lpParameters
                     if dir_wide.is_empty() { std::ptr::null() } else { &dir_wide[0] },   // lpDirectory
