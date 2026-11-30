@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Loader2, AlertCircle, RefreshCw, ExternalLink } from 'lucide-react';
+import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface BatteryHealthViewProps {
   onNavigateToOverview?: () => void;
@@ -10,7 +10,7 @@ interface BatteryHealthViewProps {
  * BatteryHealthView - Loads the battery-health Webview2 plugin content
  * and manages the sidecar service lifecycle.
  */
-export const BatteryHealthView: React.FC<BatteryHealthViewProps> = ({ onNavigateToOverview }) => {
+export const BatteryHealthView: React.FC<BatteryHealthViewProps> = () => {
   const [htmlContent, setHtmlContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
