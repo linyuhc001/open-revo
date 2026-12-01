@@ -88,6 +88,26 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Reveal a file in Explorer with it selected. Passing the quoted path as a
+/// separate ShellExecute parameter avoids Rust's automatic arg quoting, which
+/// broke paths containing spaces/CJK and fell back to the Documents folder.
+fn reveal_in_explorer(target: &str) -> bool {
+    let op = wide("open");
+    let file = wide("explorer.exe");
+    let params = wide(&format!("/select,\"{}\"", target));
+    unsafe {
+        let r = ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            std::ptr::null(),
+            1,
+        );
+        (r as usize) > 32
+    }
+}
+
 fn shell_execute(target: &str, verb: &str) -> bool {
     let op = wide(verb);
     let file = wide(target);
@@ -1111,12 +1131,7 @@ fn handle_client(
         let launch_verb = verb.to_string();
         thread::spawn(move || {
             if reveal {
-                // Rust quotes args containing spaces automatically on Windows;
-                // adding our own quotes produces doubled quotes and Explorer
-                // falls back to the Documents folder.
-                let _ = Command::new("explorer")
-                    .arg(format!("/select,{}", launch_target))
-                    .spawn();
+                let _ = reveal_in_explorer(&launch_target);
             } else if launch_verb == "openas" {
                 let _ = Command::new("rundll32.exe")
                     .arg("shell32.dll,OpenAs_RunDLL")
