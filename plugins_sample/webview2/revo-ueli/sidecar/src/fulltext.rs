@@ -185,11 +185,12 @@ impl DocIndex {
                 .and_then(|v| v.as_str())
                 .unwrap_or(&path)
                 .to_string();
+            let snippet = snippet_from_file(&path, q);
             out.push(SearchItem {
                 title,
                 path,
                 kind: "doc".to_string(),
-                content: snippet_from_file(&path, q),
+                content: snippet,
             });
         }
         out
