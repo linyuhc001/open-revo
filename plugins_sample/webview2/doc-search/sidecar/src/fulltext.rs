@@ -18,7 +18,7 @@ use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term};
 
 const TOKENIZER_ZH: &str = "zh";
-const MAX_DOCS: usize = 20_000;
+const MAX_CANDIDATES: usize = 1_000_000;
 const MAX_DOC_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CONTENT: usize = 16 * 1024;
 const MAX_ARCHIVE_TOTAL: u64 = 100 * 1024 * 1024;
@@ -37,6 +37,7 @@ pub struct DocStatus {
     pub error: String,
 }
 
+#[derive(Clone, Copy)]
 struct Fields {
     id: Field,
     path: Field,
@@ -74,16 +75,23 @@ fn build_schema() -> (Schema, Fields) {
     )
 }
 
-pub struct DocIndex {
-    index: Index,
-    reader: IndexReader,
-    writer: Mutex<IndexWriter>,
-    fields: Fields,
-    dir: PathBuf,
+/// Mutable build progress, shared separately so status queries never block
+/// on a long-running index build.
+#[derive(Default)]
+struct DocProgress {
     building: bool,
     started: Option<Instant>,
     scanned: usize,
     error: String,
+}
+
+pub struct DocIndex {
+    index: Index,
+    reader: IndexReader,
+    writer: Arc<Mutex<IndexWriter>>,
+    fields: Fields,
+    dir: PathBuf,
+    progress: Arc<Mutex<DocProgress>>,
 }
 
 impl DocIndex {
@@ -102,13 +110,10 @@ impl DocIndex {
         DocIndex {
             index,
             reader,
-            writer: Mutex::new(writer),
+            writer: Arc::new(Mutex::new(writer)),
             fields,
             dir,
-            building: false,
-            started: None,
-            scanned: 0,
-            error: String::new(),
+            progress: Arc::new(Mutex::new(DocProgress::default())),
         }
     }
 
@@ -126,29 +131,27 @@ impl DocIndex {
                 }
             }
         }
+        let p = match self.progress.lock() {
+            Ok(p) => p,
+            Err(_) => {
+                return DocStatus {
+                    count,
+                    building: false,
+                    scanned: 0,
+                    elapsed_s: 0,
+                    bytes,
+                    error: "progress lock poisoned".to_string(),
+                }
+            }
+        };
         DocStatus {
             count,
-            building: self.building,
-            scanned: self.scanned,
-            elapsed_s: self.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
+            building: p.building,
+            scanned: p.scanned,
+            elapsed_s: p.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
             bytes,
-            error: self.error.clone(),
+            error: p.error.clone(),
         }
-    }
-
-    fn stored_meta(&self, path: &str) -> Option<(u64, u64)> {
-        let term = Term::from_field_text(self.fields.id, path);
-        let query = TermQuery::new(term, IndexRecordOption::Basic);
-        let searcher = self.reader.searcher();
-        let (_, addr) = searcher
-            .search(&query, &TopDocs::with_limit(1))
-            .ok()?
-            .into_iter()
-            .next()?;
-        let doc: TantivyDocument = searcher.doc(addr).ok()?;
-        let mtime = doc.get_first(self.fields.mtime)?.as_u64()?;
-        let size = doc.get_first(self.fields.size)?.as_u64()?;
-        Some((mtime, size))
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchItem> {
@@ -195,140 +198,168 @@ impl DocIndex {
         }
         out
     }
+}
 
-    fn build_locked(&mut self, all_paths: bool) {
-        let candidates: Vec<PathBuf> = if all_paths {
-            load_full_index()
+fn stored_meta(reader: &IndexReader, fields: &Fields, path: &str) -> Option<(u64, u64)> {
+    let term = Term::from_field_text(fields.id, path);
+    let query = TermQuery::new(term, IndexRecordOption::Basic);
+    let searcher = reader.searcher();
+    let (_, addr) = searcher
+        .search(&query, &TopDocs::with_limit(1))
+        .ok()?
+        .into_iter()
+        .next()?;
+    let doc: TantivyDocument = searcher.doc(addr).ok()?;
+    let mtime = doc.get_first(fields.mtime)?.as_u64()?;
+    let size = doc.get_first(fields.size)?.as_u64()?;
+    Some((mtime, size))
+}
+
+/// Build to exhaustion: no 20k cap. Runs on a detached thread holding only
+/// cloned index parts, so `docs.lock()` (status/search) stays responsive.
+fn build_index_core(
+    reader: &IndexReader,
+    writer: &Arc<Mutex<IndexWriter>>,
+    fields: &Fields,
+    progress: &Arc<Mutex<DocProgress>>,
+    all_paths: bool,
+) {
+    let candidates: Vec<PathBuf> = if all_paths {
+        load_full_index()
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| is_doc(p))
+            .collect()
+    } else {
+        let mut files = Vec::new();
+        for dir in incremental_dirs() {
+            collect_docs(&dir, &mut files, 0);
+        }
+        files
+    };
+
+    let mut commits = 0usize;
+    for path in candidates {
+        let meta = match fs::metadata(&path) {
+            Ok(m) if m.is_file() && m.len() <= MAX_DOC_BYTES => m,
+            _ => continue,
+        };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let size = meta.len();
+        let p = path.to_string_lossy().into_owned();
+        if stored_meta(reader, fields, &p) == Some((mtime, size)) {
+            continue;
+        }
+        let content = match extract_text(&path) {
+            Some(c) => c,
+            None => continue,
+        };
+        let content: String = content.chars().take(MAX_CONTENT).collect();
+        if content.trim().is_empty() {
+            continue;
+        }
+        let id_term = Term::from_field_text(fields.id, &p);
+        if let Ok(w) = writer.lock() {
+            w.delete_term(id_term);
+            let mut doc = TantivyDocument::new();
+            doc.add_text(fields.id, &p);
+            doc.add_text(fields.path, &p);
+            doc.add_text(
+                fields.name,
+                path.file_name().and_then(|n| n.to_str()).unwrap_or(&p),
+            );
+            doc.add_text(fields.content, content);
+            doc.add_u64(fields.size, size);
+            doc.add_u64(fields.mtime, mtime);
+            let _ = w.add_document(doc);
+        }
+        if let Ok(mut pg) = progress.lock() {
+            pg.scanned += 1;
+        }
+        commits += 1;
+        if commits >= 500 {
+            if let Ok(mut w) = writer.lock() {
+                let _ = w.commit();
+            }
+            let _ = reader.reload();
+            commits = 0;
+        }
+    }
+
+    // Remove rows whose files are gone (NotFound only). Cover the whole index.
+    let paths: Vec<String> = {
+        let searcher = reader.searcher();
+        let num = searcher.num_docs() as usize;
+        match searcher.search(&AllQuery, &TopDocs::with_limit(num.max(1))) {
+            Ok(hits) => hits
                 .into_iter()
-                .map(PathBuf::from)
-                .filter(|p| is_doc(p))
-                .collect()
-        } else {
-            let mut files = Vec::new();
-            for dir in incremental_dirs() {
-                collect_docs(&dir, &mut files, 0);
-            }
-            files
-        };
-
-        let mut commits = 0usize;
-        for path in candidates {
-            let meta = match fs::metadata(&path) {
-                Ok(m) if m.is_file() && m.len() <= MAX_DOC_BYTES => m,
-                _ => continue,
-            };
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let size = meta.len();
-            let p = path.to_string_lossy().into_owned();
-            if self.stored_meta(&p) == Some((mtime, size)) {
-                continue;
-            }
-            let content = match extract_text(&path) {
-                Some(c) => c,
-                None => continue,
-            };
-            let content: String = content.chars().take(MAX_CONTENT).collect();
-            if content.trim().is_empty() {
-                continue;
-            }
-            let id_term = Term::from_field_text(self.fields.id, &p);
-            if let Ok(w) = self.writer.lock() {
-                w.delete_term(id_term);
-                let mut doc = TantivyDocument::new();
-                doc.add_text(self.fields.id, &p);
-                doc.add_text(self.fields.path, &p);
-                doc.add_text(
-                    self.fields.name,
-                    path.file_name().and_then(|n| n.to_str()).unwrap_or(&p),
-                );
-                doc.add_text(self.fields.content, content);
-                doc.add_u64(self.fields.size, size);
-                doc.add_u64(self.fields.mtime, mtime);
-                let _ = w.add_document(doc);
-            }
-            self.scanned += 1;
-            commits += 1;
-            if commits >= 500 {
-                if let Ok(mut w) = self.writer.lock() {
-                    let _ = w.commit();
-                }
-                let _ = self.reader.reload();
-                commits = 0;
-            }
-            if self.scanned >= MAX_DOCS {
-                break;
-            }
+                .filter_map(|(_, addr)| {
+                    let d: TantivyDocument = searcher.doc(addr).ok()?;
+                    d.get_first(fields.path)
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                })
+                .collect(),
+            Err(_) => Vec::new(),
         }
-
-        // Remove rows whose files are gone (NotFound only).
-        let paths: Vec<String> = {
-            let searcher = self.reader.searcher();
-            match searcher.search(&AllQuery, &TopDocs::with_limit(MAX_DOCS * 2)) {
-                Ok(hits) => hits
-                    .into_iter()
-                    .filter_map(|(_, addr)| {
-                        let d: TantivyDocument = searcher.doc(addr).ok()?;
-                        d.get_first(self.fields.path)
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
-                    })
-                    .collect(),
-                Err(_) => Vec::new(),
-            }
-        };
-        for p in paths {
-            if let Err(e) = fs::metadata(&p) {
-                if e.kind() == ErrorKind::NotFound {
-                    if let Ok(w) = self.writer.lock() {
-                        w.delete_term(Term::from_field_text(self.fields.id, &p));
-                    }
+    };
+    for p in paths {
+        if let Err(e) = fs::metadata(&p) {
+            if e.kind() == ErrorKind::NotFound {
+                if let Ok(w) = writer.lock() {
+                    w.delete_term(Term::from_field_text(fields.id, &p));
                 }
             }
         }
-        if let Ok(mut w) = self.writer.lock() {
-            if let Err(e) = w.commit() {
-                self.error = format!("提交索引失败: {}", e);
-            } else {
-                self.error.clear();
+    }
+    if let Ok(mut w) = writer.lock() {
+        if let Err(e) = w.commit() {
+            if let Ok(mut pg) = progress.lock() {
+                pg.error = format!("提交索引失败: {}", e);
             }
+        } else if let Ok(mut pg) = progress.lock() {
+            pg.error.clear();
         }
-        let _ = self.reader.reload();
-        self.building = false;
-        self.started = None;
+    }
+    let _ = reader.reload();
+    if let Ok(mut pg) = progress.lock() {
+        pg.building = false;
+        pg.started = None;
     }
 }
 
 pub fn start_build(docs: &Arc<Mutex<DocIndex>>, all_paths: bool) -> bool {
-    let mut g = match docs.lock() {
+    let g = match docs.lock() {
         Ok(g) => g,
         Err(_) => return false,
     };
-    if g.building {
-        return false;
-    }
-    g.building = true;
-    g.started = Some(Instant::now());
-    g.scanned = 0;
-    g.error.clear();
-    let copied = Arc::clone(docs);
-    thread::spawn(move || {
-        if let Ok(mut g) = copied.lock() {
-            g.build_locked(all_paths);
+    {
+        let mut pg = match g.progress.lock() {
+            Ok(pg) => pg,
+            Err(_) => return false,
+        };
+        if pg.building {
+            return false;
         }
+        pg.building = true;
+        pg.started = Some(Instant::now());
+        pg.scanned = 0;
+        pg.error.clear();
+    }
+    let reader = g.reader.clone();
+    let writer = Arc::clone(&g.writer);
+    let fields = g.fields;
+    let progress = Arc::clone(&g.progress);
+    drop(g);
+    thread::spawn(move || {
+        build_index_core(&reader, &writer, &fields, &progress, all_paths);
     });
     true
-}
-
-pub fn spawn_wake_refresh(docs: Arc<Mutex<DocIndex>>) {
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(800));
-        start_build(&docs, false);
-    });
 }
 
 fn is_doc(path: &Path) -> bool {
@@ -339,7 +370,7 @@ fn is_doc(path: &Path) -> bool {
 }
 
 fn collect_docs(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
-    if depth > 8 || out.len() >= MAX_DOCS * 2 {
+    if depth > 8 || out.len() >= MAX_CANDIDATES {
         return;
     }
     let rd = match fs::read_dir(dir) {

@@ -52,13 +52,12 @@ mod docstub {
         pub fn search(&self, _q: &str, _limit: usize) -> Vec<SearchItem> { Vec::new() }
     }
     pub fn start_build(_d: &Arc<Mutex<DocIndex>>, _all: bool) -> bool { false }
-    pub fn spawn_wake_refresh(_d: Arc<Mutex<DocIndex>>) {}
 }
 
 #[cfg(feature = "fulltext")]
-use fulltext::{spawn_wake_refresh, start_build, DocIndex, DocStatus};
+use fulltext::{start_build, DocIndex, DocStatus};
 #[cfg(not(feature = "fulltext"))]
-use docstub::{spawn_wake_refresh, start_build, DocIndex, DocStatus};
+use docstub::{start_build, DocIndex, DocStatus};
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -1180,6 +1179,20 @@ fn main() {
         port = manifest_port().unwrap_or(DEFAULT_PORT);
     }
 
+    // Self-heal: if the manifest port is taken, pick the next free port and
+    // persist it into manifest.json so the host launches us there next time.
+    if !port_available(port) {
+        let hi = port.saturating_add(100);
+        if let Some(free) = (port.saturating_add(1)..=hi.max(port))
+            .find(|&p| p > 0 && port_available(p))
+        {
+            if update_manifest_port(free) {
+                eprintln!("port {} in use, self-healed to {}", port, free);
+                port = free;
+            }
+        }
+    }
+
     let index = load_index();
     let state = Arc::new(Mutex::new(State {
         items: index.clone(),
@@ -1196,17 +1209,37 @@ fn main() {
         error: String::new(),
     }));
 
-    // Refresh common user folders on wake, and persist lazy deletions later.
-    let inc = Arc::clone(&full);
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(300));
-        run_incremental(&inc);
-    });
     let saver = Arc::clone(&full);
     thread::spawn(move || save_dirty_loop(saver));
 
     let docs = Arc::new(Mutex::new(DocIndex::new()));
-    spawn_wake_refresh(Arc::clone(&docs));
+
+    // First launch builds indexes automatically: full-disk filenames first,
+    // then body text (fulltext edition). Later launches only refresh.
+    let boot_full = Arc::clone(&full);
+    let boot_docs = Arc::clone(&docs);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        let need_full = boot_full
+            .lock()
+            .map(|g| g.paths.is_empty())
+            .unwrap_or(false);
+        if need_full {
+            if let Ok(mut g) = boot_full.lock() {
+                g.building = true;
+                g.started = Some(Instant::now());
+                g.error.clear();
+            }
+            build_full_index(Arc::clone(&boot_full));
+        } else {
+            run_incremental(&boot_full);
+        }
+        let docs_empty = boot_docs
+            .lock()
+            .map(|g| g.status().count == 0)
+            .unwrap_or(false);
+        let _ = start_build(&boot_docs, docs_empty);
+    });
 
     // Build index in the background on first launch if missing.
     if index.is_empty() {

@@ -144,6 +144,17 @@ function setApiPort(p) {
   localStorage.setItem('file-search-port', String(p));
   API = 'http://127.0.0.1:' + p;
 }
+// The manifest is the source of truth for the port; localStorage is only a
+// fallback for the brief moment before the manifest fetch completes.
+async function loadManifestPort() {
+  try {
+    const r = await fetch('./manifest.json', { cache: 'no-store' });
+    if (!r.ok) return;
+    const m = await r.json();
+    const p = Number(m && m.service && m.service.port);
+    if (p >= 1 && p <= 65535 && p !== apiPort) setApiPort(p);
+  } catch (e) { /* keep localStorage value */ }
+}
 function bridge() {
   return window.__OPENREVO_BRIDGE__ || (window.__TAURI__ && window.__TAURI__.core) || (window.parent && window.parent.__OPENREVO_BRIDGE__) || null;
 }
@@ -506,8 +517,9 @@ $('fullRebuild').onclick = async () => {
 };
 
 bindToggle();
-window.addEventListener('DOMContentLoaded', () => { focusInput(); checkHealth().then(() => doSearch()); });
-setTimeout(() => { checkHealth().then(() => doSearch()); }, 150);
+async function boot() { await loadManifestPort(); focusInput(); await checkHealth(); doSearch(); }
+window.addEventListener('DOMContentLoaded', boot);
+setTimeout(() => { if (!serviceOk) boot(); }, 150);
 </script>
 </body>
 </html>
