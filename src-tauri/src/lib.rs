@@ -494,6 +494,7 @@ fn run_slint_pure_daemon() {
     if cli_visible || cfg.launch_visible {
         crate::system::slint_window::show_slint_window();
     } else {
+        crate::system::telemetry::set_main_window_visible(false);
         crate::log_info!("BOOT", "Zero-footprint standby: Slint main companion will spawn on demand upon tray click.");
     }
 
@@ -782,6 +783,10 @@ pub fn run_tauri_runtime() {
             crate::system::osd_window::trigger_osd_preview,
             crate::system::osd_window::show_osd_window,
             crate::system::osd_window::hide_osd_window,
+            commands::system_cmd::get_i18n_state,
+            commands::system_cmd::set_locale,
+            commands::system_cmd::open_locales_dir,
+            commands::system_cmd::export_i18n_template,
             crate::system::boot_trace::get_boot_log,
             crate::system::boot_trace::frontend_ready,
             commands::hardware_cmd::get_display_tuning_state,

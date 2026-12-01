@@ -79,12 +79,9 @@ pub fn ensure_slint_main_process(app: Option<&AppHandle>) {
                         gpu_caps.supports_igpu_only
                     };
                     let is_intel = gpu_caps.platform != "amd";
-                    let is_thin_and_light = crate::commands::power_cmd::is_thin_and_light_or_pure_igpu();
-                    let effective_gpu_mode = if is_thin_and_light {
-                        "igpu"
-                    } else {
-                        &cfg.gpu_mode
-                    };
+                    let mut cfg_for_gpu = cfg.clone();
+                    let (effective_gpu_mode, is_thin_and_light) =
+                        crate::commands::tuning_cmd::resolve_current_gpu_mode(&mut cfg_for_gpu);
                     let line = format!("{}\n", serde_json::json!({
                         "action": "sync_state",
                         "app_version": format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -193,6 +190,7 @@ pub fn ensure_slint_main_process(app: Option<&AppHandle>) {
                             if let Ok(mut g) = SLINT_STDIN.lock() {
                                 *g = None;
                             }
+                            crate::system::telemetry::set_main_window_visible(false);
                             crate::system::process::trim_process_working_set();
                         })
                         .ok();
@@ -273,6 +271,14 @@ pub fn shutdown_slint_process() {
         drop(stdin);
         crate::log_info!("SLINT_MAIN", "Slint companion process cleanly shut down.");
     }
+}
+
+pub fn is_slint_running() -> bool {
+    let lock = match SLINT_STDIN.lock() {
+        Ok(l) => l,
+        Err(p) => p.into_inner(),
+    };
+    lock.is_some()
 }
 
 pub fn toggle_slint_window() {
