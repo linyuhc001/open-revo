@@ -1,5 +1,5 @@
 [package]
-name = "revo-ueli-sidecar"
+name = "doc-search-sidecar"
 version = "2.1.0"
 edition = "2021"
 

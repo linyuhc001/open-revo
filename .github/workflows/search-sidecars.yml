@@ -6,7 +6,7 @@ on:
     paths:
       - 'plugins_sample/webview2/file-search/sidecar/**'
       - 'plugins_sample/webview2/doc-search/sidecar/**'
-      - '.github/workflows/ueli-sidecar.yml'
+      - '.github/workflows/search-sidecars.yml'
   workflow_dispatch:
 
 jobs:

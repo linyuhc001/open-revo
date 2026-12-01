@@ -1,5 +1,5 @@
-// revo-ueli-service
-// Lightweight companion service for the Revo Ueli OpenRevo plugin.
+// doc-search-service
+// Lightweight companion service for the OpenRevo Doc Search plugin.
 // Modelled after process-manager's sidecar:
 //   * listening port is configurable from the plugin page and persisted in
 //     manifest.json (`service.port` / `health_url` / `args` are the single
@@ -142,7 +142,7 @@ struct FullIndex {
     error: String,
 }
 
-/// exe lives at <plugin>/sidecar/revo-ueli-service.exe -> plugin root is two levels up.
+/// exe lives at <plugin>/sidecar/doc-search-service.exe -> plugin root is two levels up.
 fn plugin_dir() -> PathBuf {
     std::env::current_exe()
         .ok()

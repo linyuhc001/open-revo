@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "revo-ueli-sidecar"
+name = "file-search-sidecar"
 version = "1.0.0"
 dependencies = [
  "serde",
