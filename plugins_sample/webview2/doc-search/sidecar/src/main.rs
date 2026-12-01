@@ -1104,28 +1104,31 @@ fn handle_client(
             json_response(&mut stream, 400, "{\"error\":\"path not found\"}");
             return;
         }
-        let launched = if reveal {
-            // Select the item in Explorer (works for files and folders).
-            Command::new("explorer")
-                .arg(format!("/select,{}", target))
-                .spawn()
-                .is_ok()
-        } else if verb == "openas" {
-            // ShellExecuteW("openas") is unreliable without SEE_MASK_INVOKEIDLIST.
-            // This is the standard Windows entry point for the Open With dialog.
-            Command::new("rundll32.exe")
-                .arg("shell32.dll,OpenAs_RunDLL")
-                .arg(&target)
-                .spawn()
-                .is_ok()
-        } else {
-            // ShellExecute with "open" = system default association.
-            shell_execute(&target, "open")
-        };
+        // Launch on a background thread: ShellExecuteW can block for seconds
+        // while an app (e.g. WPS) completes its DDE handshake. The HTTP reply
+        // must return immediately so the panel never appears frozen.
+        let launch_target = target.clone();
+        let launch_verb = verb.to_string();
+        thread::spawn(move || {
+            if reveal {
+                // Quote the path: Explorer mishandles names with spaces/CJK
+                // and falls back to opening the Documents folder.
+                let _ = Command::new("explorer")
+                    .arg(format!("/select,\"{}\"", launch_target))
+                    .spawn();
+            } else if launch_verb == "openas" {
+                let _ = Command::new("rundll32.exe")
+                    .arg("shell32.dll,OpenAs_RunDLL")
+                    .arg(&launch_target)
+                    .spawn();
+            } else {
+                let _ = shell_execute(&launch_target, "open");
+            }
+        });
         json_response(
             &mut stream,
             200,
-            &format!("{{\"ok\":{},\"reveal\":{},\"verb\":\"{}\"}}", launched, reveal, verb),
+            &format!("{{\"ok\":true,\"reveal\":{},\"verb\":\"{}\"}}", reveal, verb),
         );
         return;
     }

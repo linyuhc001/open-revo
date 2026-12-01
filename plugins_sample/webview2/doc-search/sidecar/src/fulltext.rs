@@ -25,7 +25,7 @@ const MAX_ARCHIVE_TOTAL: u64 = 100 * 1024 * 1024;
 const DOC_EXTS: &[&str] = &[
     "txt", "md", "markdown", "log", "ini", "json", "csv", "xml", "html", "htm", "yaml",
     "yml", "toml", "py", "rs", "js", "ts", "c", "cpp", "h", "cs", "java", "go", "sql",
-    "docx", "xlsx", "xlsm", "pptx", "pdf",
+    "doc", "docx", "xlsx", "xlsm", "pptx", "pdf",
 ];
 
 pub struct DocStatus {
@@ -375,6 +375,7 @@ fn extract_text(path: &Path) -> Option<String> {
         "txt" | "md" | "markdown" | "log" | "ini" | "json" | "csv" | "xml" | "html" | "htm"
         | "yaml" | "yml" | "toml" | "py" | "rs" | "js" | "ts" | "c" | "cpp" | "h" | "cs"
         | "java" | "go" | "sql" => read_text(path),
+        "doc" => ole_doc_text(path),
         "docx" => zip_text(path, |n| n == "word/document.xml"),
         "xlsx" | "xlsm" => zip_text(path, |n| {
             n.contains("sharedStrings") || n.contains("worksheets/sheet")
@@ -384,6 +385,49 @@ fn extract_text(path: &Path) -> Option<String> {
         _ => None,
     }));
     result.ok().flatten()
+}
+
+/// Extract readable text from a legacy Word 97-2003 (.doc) OLE2 file without an
+/// external parser. Word stores CJK body text as UTF-16LE; scanning aligned
+/// UTF-16 code units for printable runs recovers it well enough for indexing.
+fn ole_doc_text(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let flush = |run: &mut String, out: &mut String| {
+        if run.chars().count() >= 4 {
+            let s = run.trim();
+            if !s.is_empty()
+                && !s.contains("SummaryInformation")
+                && !s.contains("WordDocument")
+                && !s.contains("WpsCustomData")
+            {
+                out.push_str(s);
+                out.push('\n');
+            }
+        }
+        run.clear();
+    };
+    let mut out = String::new();
+    let mut run = String::new();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        let unit = u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+        let keep = match char::from_u32(unit as u32) {
+            Some(c) => {
+                c.is_alphanumeric()
+                    || c.is_whitespace()
+                    || "，。；：！？、（）【】《》“”‘’.,;:!?()[]-_/'\"\\@#$%^&*+=<>~`|".contains(c)
+            }
+            None => false,
+        };
+        if keep {
+            run.push(char::from_u32(unit as u32).unwrap());
+        } else {
+            flush(&mut run, &mut out);
+        }
+        i += 2;
+    }
+    flush(&mut run, &mut out);
+    if out.trim().is_empty() { None } else { Some(out) }
 }
 
 fn read_text(path: &Path) -> Option<String> {
