@@ -1,0 +1,29 @@
+[package]
+name = "revo-ueli-sidecar"
+version = "2.1.0"
+edition = "2021"
+
+[[bin]]
+name = "revo-ueli-service"
+path = "src/main.rs"
+
+[features]
+default = []
+fulltext = ["dep:tantivy", "dep:encoding_rs", "dep:chardetng", "dep:calamine", "dep:zip", "dep:pdf-extract"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tantivy = { version = "0.22", optional = true }
+encoding_rs = { version = "0.8", optional = true }
+chardetng = { version = "0.1", optional = true }
+calamine = { version = "0.26", optional = true }
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"], optional = true }
+pdf-extract = { version = "0.8", optional = true }
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -80,7 +80,7 @@
     <div class="search">
       <span class="icon">⌕</span>
       <input id="q" type="text" autocomplete="off" spellcheck="false"
-             placeholder="搜索应用、文件、文本…（输入即过滤，回车打开）" />
+             placeholder="搜索应用、文件、文档正文…（输入即过滤，回车打开）" />
       <button class="clear" id="clearQ" type="button" title="清空搜索" aria-label="清空搜索">×</button>
     </div>
     <div class="status" id="status">正在连接搜索服务…</div>
@@ -103,6 +103,13 @@
         <span class="hint" id="fullHint" style="margin:0">未检查全盘索引</span>
       </div>
       <div class="hint">桌面/下载/文档中的新文件在每次打开面板时自动增量加入索引；已删除的文件在被搜索到时自动清理。完整重建作为兜底。</div>
+
+      <div class="label" style="margin-top:16px"><span>文档正文索引</span><span id="docIndexCount">—</span></div>
+      <div class="row">
+        <button id="docRebuild">📄 重建正文索引</button>
+        <span class="hint" id="docHint" style="margin:0">未检查</span>
+      </div>
+      <div class="hint">索引 txt/md/log/json/csv 及 Office/PDF 正文，中文按单字切分；正文不入库，命中时回读文件生成摘要。</div>
     </div>
   </div>
 
@@ -133,7 +140,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const EVENT_NAME = 'plugin:revo-ueli:toggle';
-let apiPort = Number(localStorage.getItem('ueli-port')) || 19112;
+let apiPort = Number(localStorage.getItem('doc-search-port')) || 19113;
 let API = 'http://127.0.0.1:' + apiPort;
 let serviceOk = false;
 let activeIndex = -1;
@@ -141,7 +148,7 @@ let currentItems = [];
 
 function setApiPort(p) {
   apiPort = p;
-  localStorage.setItem('ueli-port', String(p));
+  localStorage.setItem('doc-search-port', String(p));
   API = 'http://127.0.0.1:' + p;
 }
 function bridge() {
@@ -259,7 +266,7 @@ function render(items, q) {
   }
   box.innerHTML = items.map((it, i) => `
     <div class="item${i === activeIndex ? ' active' : ''}" data-i="${i}">
-      <span class="k">${esc(it.kind === 'app' ? '应用' : it.kind === 'file' ? '全盘' : '文件')}</span>
+      <span class="k">${esc(it.kind === 'app' ? '应用' : it.kind === 'file' ? '全盘' : it.kind === 'doc' ? '正文' : '文件')}</span>
       <div class="t">${esc(it.title)}</div>
       <div class="p">${esc(it.path)}</div>
     </div>`).join('');
@@ -368,7 +375,7 @@ document.querySelector('.tabs').addEventListener('click', e => {
   $('page-index').hidden = page !== 'index';
   $('page-port').hidden = page !== 'port';
   if (page === 'search') focusInput();
-  if (page === 'index') refreshFull();
+  if (page === 'index') { refreshFull(); refreshDocs(); }
   if (page === 'port') { $('portInput').value = apiPort; $('portCurrent').textContent = `当前端口: ${apiPort}`; checkPort(); }
 });
 
@@ -435,7 +442,7 @@ async function applyPort() {
     checkHealth();
   } else {
     portHintSet('服务未在新端口上线，请重开面板', 'err');
-    setApiPort(Number(localStorage.getItem('ueli-port')) || apiPort);
+    setApiPort(Number(localStorage.getItem('doc-search-port')) || apiPort);
     checkHealth();
   }
   portApplyEnabled();
@@ -502,6 +509,46 @@ $('fullRebuild').onclick = async () => {
   } catch (e) {
     fullHintSet('启动失败: ' + e.message, 'err');
     $('fullRebuild').disabled = false;
+  }
+};
+
+// ---------------- document full-text index ----------------
+let docTimer = null;
+function docHintSet(text, cls) {
+  const h = $('docHint');
+  h.textContent = text;
+  h.className = 'hint' + (cls ? ' ' + cls : '');
+}
+async function refreshDocs() {
+  try {
+    const d = await api('/api/index/docs/status');
+    if (d.building) {
+      docHintSet(`构建中… 已扫描 ${d.scanned} 项 / ${d.elapsed_s}s`, '');
+      $('docRebuild').disabled = true;
+      clearTimeout(docTimer);
+      docTimer = setTimeout(refreshDocs, 1000);
+    } else {
+      const mb = (d.bytes / 1048576).toFixed(1);
+      docHintSet(`正文索引 ${d.count} 项（${mb} MB）${d.error ? ' · ' + d.error : ''}`, d.error ? 'err' : 'ok');
+      $('docIndexCount').textContent = d.count + ' 项';
+      $('docRebuild').disabled = false;
+      clearTimeout(docTimer);
+    }
+  } catch (e) {
+    docHintSet('状态读取失败: ' + e.message, 'err');
+    $('docRebuild').disabled = false;
+  }
+}
+$('docRebuild').onclick = async () => {
+  $('docRebuild').disabled = true;
+  docHintSet('正在启动正文索引…', '');
+  try {
+    const d = await api('/api/index/docs', { method: 'POST' });
+    if (!d.ok) throw new Error(d.error || 'start failed');
+    refreshDocs();
+  } catch (e) {
+    docHintSet('启动失败: ' + e.message, 'err');
+    $('docRebuild').disabled = false;
   }
 };
 

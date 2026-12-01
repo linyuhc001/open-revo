@@ -1,10 +1,10 @@
 {
   "author": "Community",
-  "description": "主页内嵌 WebView2 搜索面板：搜索应用 / 文件 / 文本文档内容。输入即过滤，回车打开。伴随服务端口可自定义，随面板按需启停。",
+  "description": "主页内嵌 WebView2 文件搜索面板：搜索应用与全盘文件名。输入即过滤，回车打开。伴随服务端口可自定义，随面板按需启停。",
   "entry": "index.html",
-  "id": "revo-ueli",
+  "id": "file-search",
   "min_host_version": "0.9.4",
-  "name": "Revo Ueli",
+  "name": "文件搜索",
   "permissions": [
     "storage"
   ],
@@ -22,5 +22,5 @@
     "health_url": "http://127.0.0.1:19112/api/health",
     "port": 19112
   },
-  "version": "1.2.0"
+  "version": "2.1.0"
 }

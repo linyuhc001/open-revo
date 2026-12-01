@@ -1,0 +1,26 @@
+{
+  "author": "Community",
+  "description": "主页内嵌 WebView2 文档搜索面板：搜索应用、全盘文件名与文档正文（txt/md/log/Office/PDF，中文友好）。输入即过滤，回车打开。伴随服务端口可自定义，随面板按需启停。",
+  "entry": "index.html",
+  "id": "doc-search",
+  "min_host_version": "0.9.4",
+  "name": "文档搜索",
+  "permissions": [
+    "storage"
+  ],
+  "plugin_type": "tab",
+  "service": {
+    "args": [
+      "--serve",
+      "--port",
+      "19113"
+    ],
+    "auto_start": true,
+    "auto_stop": true,
+    "elevated": false,
+    "executable": "sidecar/revo-ueli-service.exe",
+    "health_url": "http://127.0.0.1:19113/api/health",
+    "port": 19113
+  },
+  "version": "3.0.0"
+}

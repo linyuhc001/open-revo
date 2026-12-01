@@ -1,19 +1,17 @@
-name: Build Ueli Sidecar
+name: Build Search Sidecars
 
 on:
   push:
     branches: [dev]
     paths:
-      - 'plugins_sample/webview2/revo-ueli/sidecar/**'
+      - 'plugins_sample/webview2/file-search/sidecar/**'
+      - 'plugins_sample/webview2/doc-search/sidecar/**'
       - '.github/workflows/ueli-sidecar.yml'
   workflow_dispatch:
 
 jobs:
   build-windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: plugins_sample/webview2/revo-ueli/sidecar
     steps:
       - uses: actions/checkout@v4
 
@@ -22,24 +20,33 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Build filename-only edition
-        run: cargo build --release --target x86_64-pc-windows-msvc --target-dir target/base
+      - name: Build file-search (filename only)
+        working-directory: plugins_sample/webview2/file-search/sidecar
+        run: cargo build --release --target x86_64-pc-windows-msvc --target-dir ../../../../target/file-search
 
-      - name: Build fulltext edition
-        run: cargo build --release --features fulltext --target x86_64-pc-windows-msvc --target-dir target/fulltext
+      - name: Build doc-search (fulltext)
+        working-directory: plugins_sample/webview2/doc-search/sidecar
+        run: cargo build --release --features fulltext --target x86_64-pc-windows-msvc --target-dir ../../../../target/doc-search
 
       - name: Collect artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path ../../../../artifacts | Out-Null
-          Copy-Item "target/base/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "../../../../artifacts/revo-ueli-service.exe"
-          Copy-Item "target/fulltext/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "../../../../artifacts/revo-ueli-service-fulltext.exe"
-          Get-ChildItem ../../../../artifacts | Select-Object Name, Length
-          Get-ChildItem ../../../../artifacts | ForEach-Object { Get-FileHash $_.FullName -Algorithm SHA256 }
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Copy-Item "target/file-search/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "artifacts/file-search.exe"
+          Copy-Item "target/doc-search/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "artifacts/doc-search.exe"
+          Get-ChildItem artifacts | Select-Object Name, Length
+          Get-ChildItem artifacts | ForEach-Object { Get-FileHash $_.FullName -Algorithm SHA256 }
 
-      - name: Upload artifacts
+      - name: Upload file-search
         uses: actions/upload-artifact@v4
         with:
-          name: revo-ueli-editions
-          path: artifacts/*
+          name: file-search
+          path: artifacts/file-search.exe
+          if-no-files-found: error
+
+      - name: Upload doc-search
+        uses: actions/upload-artifact@v4
+        with:
+          name: doc-search
+          path: artifacts/doc-search.exe
           if-no-files-found: error
