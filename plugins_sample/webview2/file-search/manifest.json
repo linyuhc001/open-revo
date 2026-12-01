@@ -18,7 +18,7 @@
     "auto_start": true,
     "auto_stop": true,
     "elevated": false,
-    "executable": "sidecar/revo-ueli-service.exe",
+    "executable": "sidecar/file-search-service.exe",
     "health_url": "http://127.0.0.1:19112/api/health",
     "port": 19112
   },

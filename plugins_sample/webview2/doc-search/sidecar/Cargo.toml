@@ -4,7 +4,7 @@ version = "2.1.0"
 edition = "2021"
 
 [[bin]]
-name = "revo-ueli-service"
+name = "doc-search-service"
 path = "src/main.rs"
 
 [features]

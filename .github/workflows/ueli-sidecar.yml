@@ -28,25 +28,16 @@ jobs:
         working-directory: plugins_sample/webview2/doc-search/sidecar
         run: cargo build --release --features fulltext --target x86_64-pc-windows-msvc --target-dir ../../../../target/doc-search
 
-      - name: Collect artifacts
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Copy-Item "target/file-search/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "artifacts/file-search.exe"
-          Copy-Item "target/doc-search/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "artifacts/doc-search.exe"
-          Get-ChildItem artifacts | Select-Object Name, Length
-          Get-ChildItem artifacts | ForEach-Object { Get-FileHash $_.FullName -Algorithm SHA256 }
-
       - name: Upload file-search
         uses: actions/upload-artifact@v4
         with:
-          name: file-search
-          path: artifacts/file-search.exe
+          name: file-search-service
+          path: plugins_sample/webview2/file-search/sidecar/../../../../target/file-search/x86_64-pc-windows-msvc/release/file-search-service.exe
           if-no-files-found: error
 
       - name: Upload doc-search
         uses: actions/upload-artifact@v4
         with:
-          name: doc-search
-          path: artifacts/doc-search.exe
+          name: doc-search-service
+          path: plugins_sample/webview2/doc-search/sidecar/../../../../target/doc-search/x86_64-pc-windows-msvc/release/doc-search-service.exe
           if-no-files-found: error
