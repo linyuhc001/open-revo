@@ -32,12 +32,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: file-search-service
-          path: plugins_sample/webview2/file-search/sidecar/../../../../target/file-search/x86_64-pc-windows-msvc/release/file-search-service.exe
+          path: target/file-search/x86_64-pc-windows-msvc/release/file-search-service.exe
           if-no-files-found: error
 
       - name: Upload doc-search
         uses: actions/upload-artifact@v4
         with:
           name: doc-search-service
-          path: plugins_sample/webview2/doc-search/sidecar/../../../../target/doc-search/x86_64-pc-windows-msvc/release/doc-search-service.exe
+          path: target/doc-search/x86_64-pc-windows-msvc/release/doc-search-service.exe
           if-no-files-found: error
