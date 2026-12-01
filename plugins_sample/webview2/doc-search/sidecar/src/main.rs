@@ -1111,10 +1111,11 @@ fn handle_client(
         let launch_verb = verb.to_string();
         thread::spawn(move || {
             if reveal {
-                // Quote the path: Explorer mishandles names with spaces/CJK
-                // and falls back to opening the Documents folder.
+                // Rust quotes args containing spaces automatically on Windows;
+                // adding our own quotes produces doubled quotes and Explorer
+                // falls back to the Documents folder.
                 let _ = Command::new("explorer")
-                    .arg(format!("/select,\"{}\"", launch_target))
+                    .arg(format!("/select,{}", launch_target))
                     .spawn();
             } else if launch_verb == "openas" {
                 let _ = Command::new("rundll32.exe")
