@@ -124,7 +124,7 @@ fn shell_execute(target: &str, verb: &str) -> bool {
     }
 }
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "fulltext")]
 const VERSION: &str = "3.0.0-docs";
@@ -822,6 +822,33 @@ fn port_available(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
+/// Pick a random-looking 5-digit port that can be bound right now.
+/// Stays below Windows' dynamic client port range (49152+) so random
+/// listeners do not collide with short-lived outgoing connections.
+fn pick_random_free_port(exclude: u16) -> Option<u16> {
+    const MIN: u64 = 20000;
+    const MAX: u64 = 49151;
+    const SPAN: u64 = MAX - MIN + 1;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seed = nanos ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let start = seed % SPAN;
+
+    for offset in 0..SPAN {
+        let p = (MIN + (start + offset) % SPAN) as u16;
+        if p == exclude {
+            continue;
+        }
+        if port_available(p) {
+            return Some(p);
+        }
+    }
+    None
+}
+
 fn bind_with_retry(port: u16, secs: u64) -> Option<TcpListener> {
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
@@ -1179,17 +1206,29 @@ fn main() {
         port = manifest_port().unwrap_or(DEFAULT_PORT);
     }
 
-    // Self-heal: if the manifest port is taken, pick the next free port and
-    // persist it into manifest.json so the host launches us there next time.
+    // Self-heal: if the manifest port is taken, jump to a random-looking
+    // 5-digit free port and persist it into manifest.json. We intentionally
+    // keep this same process instead of spawning a replacement: the host has
+    // already recorded our PID, while the panel reads the new port from the
+    // manifest on next load. A fresh child would leave the host tracking a
+    // dead PID.
     if !port_available(port) {
-        let hi = port.saturating_add(100);
-        if let Some(free) = (port.saturating_add(1)..=hi.max(port))
-            .find(|&p| p > 0 && port_available(p))
-        {
-            if update_manifest_port(free) {
-                eprintln!("port {} in use, self-healed to {}", port, free);
-                port = free;
+        match pick_random_free_port(port) {
+            Some(free) => {
+                if update_manifest_port(free) {
+                    eprintln!("port {} in use, self-healed to random port {}", port, free);
+                    port = free;
+                } else {
+                    eprintln!(
+                        "port {} in use, failed to persist random port {}",
+                        port, free
+                    );
+                }
             }
+            None => eprintln!(
+                "port {} in use and no random 5-digit port is available",
+                port
+            ),
         }
     }
 
