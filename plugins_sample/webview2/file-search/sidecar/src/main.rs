@@ -88,15 +88,25 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Reveal a file in Explorer with it selected. `/select,` and the path must be
-/// two separate arguments: joining them into one string confuses Explorer's
-/// parser for paths with spaces/CJK and it falls back to the Documents folder.
+/// Reveal a file in Explorer with it selected. ShellExecuteW takes a raw
+/// command-line string for its parameters, so the whole `/select,<path>` is
+/// passed verbatim (with the path quoted) -- Explorer parses this correctly
+/// even with spaces/CJK, unlike Rust's per-argument quoting in Command.
 fn reveal_in_explorer(target: &str) -> bool {
-    Command::new("explorer")
-        .arg("/select,")
-        .arg(target)
-        .spawn()
-        .is_ok()
+    let op = wide("open");
+    let file = wide("explorer.exe");
+    let params = wide(&format!("/select,\"{}\"", target));
+    unsafe {
+        let r = ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            std::ptr::null(),
+            1,
+        );
+        (r as usize) > 32
+    }
 }
 
 fn shell_execute(target: &str, verb: &str) -> bool {
