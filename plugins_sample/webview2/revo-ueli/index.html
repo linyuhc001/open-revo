@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Revo Ueli 搜索</title>
+<style>
+  :root { --bg:#0b1220; --card:#111827; --line:#334155; --text:#f1f5f9; --dim:#94a3b8; --accent:#38bdf8; --ok:#34d399; --err:#f87171; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.6 "Segoe UI",system-ui,sans-serif; padding:16px; }
+  .panel { max-width:960px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .head { display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+  .dot { width:4px; height:16px; border-radius:2px; background:var(--accent); }
+  .title { font-size:14px; font-weight:700; }
+  .sub { color:var(--dim); font-size:11px; }
+  .spacer { flex:1; }
+  button { background:#1e293b; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 10px; font-size:12px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:#0284c7; border-color:#0284c7; color:#fff; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .tabs { display:flex; gap:6px; border-bottom:1px solid var(--line); margin-bottom:14px; }
+  .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; padding:8px 12px; color:var(--dim); }
+  .tabs button.active { color:var(--text); border-bottom-color:var(--accent); }
+  .page[hidden] { display:none; }
+  .search { display:flex; align-items:center; gap:10px; height:48px; border:2px solid var(--line); border-radius:10px; background:#0b1220; padding:0 12px; }
+  .search:focus-within { border-color:var(--accent); }
+  .search .icon { font-size:20px; color:var(--accent); }
+  #q { flex:1; height:100%; background:transparent; border:0; outline:0; color:var(--text); font-size:16px; }
+  #q::placeholder { color:#64748b; }
+  .search .clear { display:none; flex:none; border:0; background:transparent; color:var(--dim); font-size:20px; line-height:1; padding:0 2px; }
+  .search .clear.show { display:block; }
+  .search .clear:hover { color:var(--text); }
+  .status { color:#cbd5e1; font-size:11px; margin:10px 2px; min-height:18px; }
+  .status.warn { color:#fbbf24; }
+  .results { display:flex; flex-direction:column; gap:4px; max-height:420px; overflow:auto; }
+  .results[hidden] { display:none; }
+  .item { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:#1e293b; cursor:pointer; }
+  .item:hover, .item.active { border-color:var(--accent); background:#1e3a5f; }
+  .item .t { font-weight:700; font-size:13px; }
+  .item .p { color:var(--dim); font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .k { float:right; font-size:10px; color:var(--accent); }
+  .empty { color:var(--dim); font-size:12px; padding:24px 4px; text-align:center; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:14px; background:#0d1526; }
+  .label { display:flex; justify-content:space-between; margin-bottom:8px; color:var(--dim); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input[type=text] { background:#0b1220; border:1px solid var(--line); color:var(--text); border-radius:7px; padding:8px 10px; outline:none; }
+  input[type=text]:focus { border-color:var(--accent); }
+  .hint { font-size:11px; color:var(--dim); line-height:1.7; margin-top:8px; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+  .svc { display:inline-flex; align-items:center; gap:6px; }
+  .svc .d { width:8px; height:8px; border-radius:50%; background:#475569; }
+  .svc .d.on { background:var(--ok); }
+  code { color:var(--accent); }
+  .ctxmenu { position:fixed; z-index:1000; min-width:150px; background:#111827; border:1px solid var(--line); border-radius:8px; padding:4px; box-shadow:0 10px 30px rgba(0,0,0,.55); display:none; }
+  .ctxmenu div { padding:7px 10px; border-radius:5px; cursor:pointer; font-size:12px; color:var(--text); white-space:nowrap; }
+  .ctxmenu div:hover { background:#1e3a5f; }
+  .ctxmenu .sep { height:1px; background:var(--line); margin:4px 2px; padding:0; cursor:default; }
+  .item .hintkey { float:right; margin-left:8px; color:#64748b; font-size:10px; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <div class="head">
+    <span class="dot"></span>
+    <span class="title">Revo Ueli</span>
+    <span class="sub">主页内嵌搜索面板</span>
+    <span class="spacer"></span>
+    <span class="svc"><span class="d" id="svcDot"></span><span class="sub" id="svcText">服务检测中…</span></span>
+  </div>
+
+  <div class="tabs">
+    <button class="active" data-page="search">搜索</button>
+    <button data-page="index">索引</button>
+    <button data-page="port">端口</button>
+  </div>
+
+  <!-- ===== 搜索 ===== -->
+  <div class="page" id="page-search">
+    <div class="search">
+      <span class="icon">⌕</span>
+      <input id="q" type="text" autocomplete="off" spellcheck="false"
+             placeholder="搜索应用、文件、文本…（输入即过滤，回车打开）" />
+      <button class="clear" id="clearQ" type="button" title="清空搜索" aria-label="清空搜索">×</button>
+    </div>
+    <div class="status" id="status">正在连接搜索服务…</div>
+    <div class="results" id="results" hidden></div>
+  </div>
+
+  <!-- ===== 索引 ===== -->
+  <div class="page" id="page-index" hidden>
+    <div class="card" style="max-width:620px">
+      <div class="label"><span>应用索引</span><span id="appIndexCount">—</span></div>
+      <div class="row">
+        <button id="appRebuild">♻ 重建应用索引</button>
+        <span class="hint" id="appIndexHint" style="margin:0">未检查</span>
+      </div>
+      <div class="hint">开始菜单/桌面快捷方式解析出的应用入口，单独保存为 index.json。</div>
+
+      <div class="label" style="margin-top:16px"><span>全盘文件名索引</span><span id="fullIndexCount">—</span></div>
+      <div class="row">
+        <button id="fullRebuild">🌐 重建全盘索引</button>
+        <span class="hint" id="fullHint" style="margin:0">未检查全盘索引</span>
+      </div>
+      <div class="hint">桌面/下载/文档中的新文件在每次打开面板时自动增量加入索引；已删除的文件在被搜索到时自动清理。完整重建作为兜底。</div>
+    </div>
+  </div>
+
+  <!-- ===== 端口 ===== -->
+  <div class="page" id="page-port" hidden>
+    <div class="card" style="max-width:620px">
+      <div class="label"><span>伴随服务监听端口</span><span id="portCurrent"></span></div>
+      <div class="row">
+        <input type="text" id="portInput" inputmode="numeric" placeholder="1024 - 65535" style="width:150px" />
+        <button id="portCheck">🔍 检测</button>
+        <button class="primary" id="portApply" disabled>✔ 应用</button>
+      </div>
+      <div class="hint" id="portHint">此端口用于本插件伴随服务；输入后自动检测占用，无冲突才能应用。服务随面板按需启停，关闭面板后自动休眠，无常驻后台。</div>
+    </div>
+  </div>
+</div>
+
+<div class="ctxmenu" id="ctxmenu">
+  <div data-act="open">打开</div>
+  <div data-act="open-with">打开方式…</div>
+  <div data-act="folder">打开所在文件夹</div>
+  <div class="sep"></div>
+  <div data-act="copy-path">复制路径</div>
+  <div data-act="copy-name">复制名称</div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const EVENT_NAME = 'plugin:revo-ueli:toggle';
+let apiPort = Number(localStorage.getItem('ueli-port')) || 19112;
+let API = 'http://127.0.0.1:' + apiPort;
+let serviceOk = false;
+let activeIndex = -1;
+let currentItems = [];
+
+function setApiPort(p) {
+  apiPort = p;
+  localStorage.setItem('ueli-port', String(p));
+  API = 'http://127.0.0.1:' + p;
+}
+function bridge() {
+  return window.__OPENREVO_BRIDGE__ || (window.__TAURI__ && window.__TAURI__.core) || (window.parent && window.parent.__OPENREVO_BRIDGE__) || null;
+}
+function focusInput() {
+  const el = $('q');
+  if (!el) return;
+  el.focus();
+  el.select();
+}
+function bindToggle() {
+  const b = bridge();
+  if (!b || typeof b.listen !== 'function') {
+    window.addEventListener('openrevo-' + EVENT_NAME, focusInput);
+    return;
+  }
+  try { b.listen(EVENT_NAME, () => focusInput()); } catch (_) {}
+}
+function fetchTimeout(url, ms, opts) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms);
+  return fetch(url, Object.assign({}, opts, { signal: c.signal })).finally(() => clearTimeout(t));
+}
+async function api(path, opts) {
+  const r = await fetchTimeout(API + path, 15000, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+// ---------------- service ----------------
+async function checkHealth() {
+  try {
+    const r = await fetchTimeout(API + '/api/health', 2500);
+    const j = await r.json();
+    serviceOk = j.status === 'ok';
+    if (serviceOk && j.port && j.port !== apiPort) setApiPort(j.port);
+    const dot = $('svcDot');
+    dot.classList.toggle('on', serviceOk);
+    if (serviceOk) {
+      const sleep = j.dormant ? ' · 休眠' : '';
+      $('svcText').textContent = `在线 · 端口 ${apiPort} · 索引 ${j.indexed}${sleep}`;
+      $('status').textContent = j.indexed ? '就绪：输入关键词搜索，回车打开。' : '索引构建中…';
+      $('appIndexCount').textContent = j.indexed + ' 项';
+    } else {
+      $('svcText').textContent = '服务异常';
+      $('appIndexCount').textContent = '—';
+    }
+  } catch (_) {
+    serviceOk = false;
+    $('svcDot').classList.remove('on');
+    $('svcText').textContent = 'sidecar 未启动 — 打开插件面板或重启宿主';
+    $('status').textContent = '搜索服务未启动，无法搜索。';
+    $('appIndexCount').textContent = '—';
+  }
+  return serviceOk;
+}
+
+// ---------------- search ----------------
+let searchTimer = null;
+function updateClear() {
+  $('clearQ').classList.toggle('show', $('q').value.length > 0);
+}
+function clearSearch() {
+  clearTimeout(searchTimer);
+  $('q').value = '';
+  updateClear();
+  currentItems = [];
+  activeIndex = -1;
+  $('results').innerHTML = '';
+  $('results').hidden = true;
+  hideCtx();
+  setStatus(serviceOk ? '就绪：输入关键词搜索，回车打开。' : '搜索服务未启动，无法搜索。');
+  $('q').focus();
+}
+function onQuery() {
+  updateClear();
+  setStatus('');
+  clearTimeout(searchTimer);
+  if (!$('q').value.trim()) { doSearch(); return; }
+  searchTimer = setTimeout(doSearch, 180);
+}
+async function doSearch() {
+  const q = $('q').value.trim();
+  updateClear();
+  if (!q) {
+    clearTimeout(searchTimer);
+    currentItems = [];
+    activeIndex = -1;
+    $('results').innerHTML = '';
+    $('results').hidden = true;
+    if (!serviceOk) setStatus('搜索服务未启动，无法搜索。');
+    return;
+  }
+  $('results').hidden = false;
+  if (!serviceOk) { $('results').innerHTML = '<div class="empty">服务未启动</div>'; return; }
+  try {
+    const d = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=40');
+    currentItems = d.items || [];
+    activeIndex = currentItems.length ? 0 : -1;
+    render(currentItems, q);
+  } catch (e) {
+    $('results').innerHTML = '<div class="empty">搜索失败: ' + e.message + '</div>';
+  }
+}
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function render(items, q) {
+  const box = $('results');
+  if (!items.length) {
+    box.innerHTML = '<div class="empty">' + (q ? '无匹配结果' : '输入关键词开始搜索') + '</div>';
+    return;
+  }
+  box.innerHTML = items.map((it, i) => `
+    <div class="item${i === activeIndex ? ' active' : ''}" data-i="${i}">
+      <span class="k">${esc(it.kind === 'app' ? '应用' : it.kind === 'file' ? '全盘' : '文件')}</span>
+      <div class="t">${esc(it.title)}</div>
+      <div class="p">${esc(it.path)}</div>
+    </div>`).join('');
+}
+async function openItem(i, reveal, verb) {
+  const it = currentItems[i];
+  if (!it) return;
+  try {
+    const d = await api('/api/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: it.path, reveal: !!reveal, verb: verb || 'open' })
+    });
+    if (!d.ok) throw new Error(d.error || 'open failed');
+    setStatus(reveal ? '已在资源管理器中定位。'
+      : verb === 'openas' ? '已打开“打开方式”对话框。'
+      : '已打开：' + it.title);
+  } catch (e) {
+    setStatus('打开失败: ' + e.message, 'warn');
+  }
+}
+function setStatus(text, cls) {
+  const el = $('status');
+  el.textContent = text;
+  el.className = 'status' + (cls ? ' ' + cls : '');
+}
+
+$('q').addEventListener('input', onQuery);
+$('clearQ').addEventListener('click', clearSearch);
+$('q').addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); if (currentItems.length) { activeIndex = (activeIndex + 1) % currentItems.length; render(currentItems, $('q').value.trim()); } }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); if (currentItems.length) { activeIndex = (activeIndex - 1 + currentItems.length) % currentItems.length; render(currentItems, $('q').value.trim()); } }
+  else if (e.key === 'Enter') { e.preventDefault(); openItem(activeIndex); }
+  else if (e.key === 'Escape') { clearSearch(); $('q').blur(); }
+});
+// 只切换选中样式，不重建 DOM（否则会破坏 dblclick 与事件冒泡目标）
+function setActive(i) {
+  activeIndex = i;
+  $('results').querySelectorAll('.item').forEach((n, idx) =>
+    n.classList.toggle('active', idx === i));
+}
+
+// 左键单击只选中；双击才打开
+$('results').addEventListener('click', e => {
+  const el = e.target.closest('.item');
+  if (el) setActive(Number(el.dataset.i));
+});
+$('results').addEventListener('dblclick', e => {
+  const el = e.target.closest('.item');
+  if (el) openItem(Number(el.dataset.i), false);
+});
+
+// 右键菜单：拦截 WebView2 默认菜单，按选中项执行动作
+let ctxIndex = -1;
+const ctxMenu = $('ctxmenu');
+function hideCtx() { ctxMenu.style.display = 'none'; }
+$('results').addEventListener('contextmenu', e => {
+  const el = e.target.closest('.item');
+  if (!el) { hideCtx(); return; }
+  e.preventDefault();
+  ctxIndex = Number(el.dataset.i);
+  setActive(ctxIndex);
+  ctxMenu.style.display = 'block';
+  const x = Math.min(e.clientX, window.innerWidth - ctxMenu.offsetWidth - 8);
+  const y = Math.min(e.clientY, window.innerHeight - ctxMenu.offsetHeight - 8);
+  ctxMenu.style.left = Math.max(0, x) + 'px';
+  ctxMenu.style.top = Math.max(0, y) + 'px';
+});
+document.addEventListener('mousedown', e => {
+  if (!e.target.closest('#ctxmenu') && !e.target.closest('#results')) hideCtx();
+});
+document.addEventListener('contextmenu', e => {
+  if (!e.target.closest('#results') && !e.target.closest('#ctxmenu')) hideCtx();
+});
+ctxMenu.addEventListener('click', async e => {
+  const item = e.target.closest('[data-act]');
+  if (!item) return;
+  const act = item.dataset.act;
+  hideCtx();
+  const it = currentItems[ctxIndex];
+  if (!it) return;
+  if (act === 'open') openItem(ctxIndex, false);
+  else if (act === 'open-with') openItem(ctxIndex, false, 'openas');
+  else if (act === 'folder') openItem(ctxIndex, true);
+  else if (act === 'copy-path' || act === 'copy-name') {
+    const text = act === 'copy-path' ? it.path : it.title;
+    const b = bridge();
+    let done = false;
+    if (b && typeof b.invoke === 'function') {
+      try { await b.invoke('write_clipboard', { text: text }); done = true; } catch (_) {}
+    }
+    if (!done) {
+      try { await navigator.clipboard.writeText(text); done = true; } catch (_) {}
+    }
+    setStatus(done ? '已复制' + (act === 'copy-path' ? '路径' : '名称') + '。' : '复制失败。', done ? '' : 'warn');
+  }
+});
+
+// ---------------- tabs ----------------
+document.querySelector('.tabs').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-page]');
+  if (!btn) return;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b === btn));
+  const page = btn.dataset.page;
+  $('page-search').hidden = page !== 'search';
+  $('page-index').hidden = page !== 'index';
+  $('page-port').hidden = page !== 'port';
+  if (page === 'search') focusInput();
+  if (page === 'index') refreshFull();
+  if (page === 'port') { $('portInput').value = apiPort; $('portCurrent').textContent = `当前端口: ${apiPort}`; checkPort(); }
+});
+
+// ---------------- port ----------------
+let portState = null;
+let portTimer = null;
+function portHintSet(text, cls) {
+  const h = $('portHint');
+  h.textContent = text;
+  h.className = 'hint' + (cls ? ' ' + cls : '');
+}
+function portApplyEnabled() { $('portApply').disabled = !(portState && portState.free); }
+async function checkPort() {
+  const p = Number($('portInput').value.trim());
+  if (!p || p < 1 || p > 65535) {
+    portState = null;
+    portHintSet('请输入 1-65535 的端口号', 'err');
+    portApplyEnabled();
+    return;
+  }
+  portHintSet('检测中…', '');
+  try {
+    const d = await api('/api/port/check?port=' + p);
+    portState = d;
+    if (d.free) {
+      portHintSet(d.self ? `✅ 端口 ${p} 可用（当前端口）` : `✅ 端口 ${p} 可用`, 'ok');
+    } else {
+      const who = d.owner ? `${d.owner}${d.pid ? ' (PID ' + d.pid + ')' : ''}` : '其他进程';
+      portHintSet(`❌ 端口 ${p} 已被占用 (${who})`, 'err');
+    }
+  } catch (e) {
+    portState = null;
+    portHintSet('检测失败（服务未启动？）: ' + e.message, 'err');
+  }
+  portApplyEnabled();
+}
+async function applyPort() {
+  if (!portState || !portState.free) return;
+  const p = portState.port;
+  $('portApply').disabled = true;
+  portHintSet('切换端口中…', '');
+  const oldApi = API;
+  try {
+    await api('/api/config/port', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ port: p }) });
+  } catch (e) {
+    portHintSet('应用失败: ' + e.message, 'err');
+    portApplyEnabled();
+    return;
+  }
+  setApiPort(p);
+  serviceOk = false;
+  let ok = false;
+  for (let i = 0; i < 25 && !ok; i++) {
+    await new Promise(r => setTimeout(r, 400));
+    try {
+      const r = await fetchTimeout(API + '/api/health', 1500);
+      const j = await r.json();
+      if (j.status === 'ok') { ok = true; if (j.port && j.port !== apiPort) setApiPort(j.port); }
+    } catch (_) {}
+  }
+  if (ok) {
+    portHintSet(`✅ 已切换到端口 ${apiPort}`, 'ok');
+    $('portCurrent').textContent = `当前端口: ${apiPort}`;
+    checkHealth();
+  } else {
+    portHintSet('服务未在新端口上线，请重开面板', 'err');
+    setApiPort(Number(localStorage.getItem('ueli-port')) || apiPort);
+    checkHealth();
+  }
+  portApplyEnabled();
+}
+$('portCheck').onclick = checkPort;
+$('portApply').onclick = applyPort;
+$('portInput').addEventListener('input', () => { clearTimeout(portTimer); portTimer = setTimeout(checkPort, 400); });
+$('portInput').addEventListener('keydown', e => { if (e.key === 'Enter') checkPort(); });
+// ---------------- indexes ----------------
+function appIndexHintSet(text, cls) {
+  const h = $('appIndexHint');
+  h.textContent = text;
+  h.className = 'hint' + (cls ? ' ' + cls : '');
+}
+$('appRebuild').onclick = async () => {
+  $('appRebuild').disabled = true;
+  appIndexHintSet('重建中…', '');
+  try {
+    const d = await api('/api/index/rebuild', { method: 'POST' });
+    appIndexHintSet(`✅ 完成：${d.indexed} 项`, 'ok');
+    $('appIndexCount').textContent = d.indexed + ' 项';
+    checkHealth();
+  } catch (e) {
+    appIndexHintSet('重建失败: ' + e.message, 'err');
+  } finally {
+    $('appRebuild').disabled = false;
+  }
+};
+
+// ---------------- full-disk filename index ----------------
+let fullTimer = null;
+function fullHintSet(text, cls) {
+  const h = $('fullHint');
+  h.textContent = text;
+  h.className = 'hint' + (cls ? ' ' + cls : '');
+}
+async function refreshFull() {
+  try {
+    const d = await api('/api/index/full/status');
+    if (d.building) {
+      fullHintSet(`构建中… 已扫描 ${d.scanned} 项 / ${d.elapsed_s}s`, '');
+      $('fullRebuild').disabled = true;
+      clearTimeout(fullTimer);
+      fullTimer = setTimeout(refreshFull, 1000);
+    } else {
+      const mb = (d.bytes / 1048576).toFixed(1);
+      fullHintSet(`全盘索引 ${d.count} 项（${mb} MB）${d.error ? ' · ' + d.error : ''}`, d.error ? 'err' : 'ok');
+      $('fullIndexCount').textContent = d.count + ' 项';
+      $('fullRebuild').disabled = false;
+      clearTimeout(fullTimer);
+    }
+  } catch (e) {
+    fullHintSet('状态读取失败: ' + e.message, 'err');
+    $('fullRebuild').disabled = false;
+  }
+}
+$('fullRebuild').onclick = async () => {
+  $('fullRebuild').disabled = true;
+  fullHintSet('正在启动全盘扫描…', '');
+  try {
+    const d = await api('/api/index/full', { method: 'POST' });
+    if (!d.ok) throw new Error(d.error || 'start failed');
+    refreshFull();
+  } catch (e) {
+    fullHintSet('启动失败: ' + e.message, 'err');
+    $('fullRebuild').disabled = false;
+  }
+};
+
+bindToggle();
+window.addEventListener('DOMContentLoaded', () => { focusInput(); checkHealth().then(() => doSearch()); });
+setTimeout(() => { checkHealth().then(() => doSearch()); }, 150);
+</script>
+</body>
+</html>

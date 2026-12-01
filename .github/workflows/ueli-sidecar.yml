@@ -1,0 +1,45 @@
+name: Build Ueli Sidecar
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'plugins_sample/webview2/revo-ueli/sidecar/**'
+      - '.github/workflows/ueli-sidecar.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: plugins_sample/webview2/revo-ueli/sidecar
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build filename-only edition
+        run: cargo build --release --target x86_64-pc-windows-msvc --target-dir target/base
+
+      - name: Build fulltext edition
+        run: cargo build --release --features fulltext --target x86_64-pc-windows-msvc --target-dir target/fulltext
+
+      - name: Collect artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ../../../../artifacts | Out-Null
+          Copy-Item "target/base/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "../../../../artifacts/revo-ueli-service.exe"
+          Copy-Item "target/fulltext/x86_64-pc-windows-msvc/release/revo-ueli-service.exe" "../../../../artifacts/revo-ueli-service-fulltext.exe"
+          Get-ChildItem ../../../../artifacts | Select-Object Name, Length
+          Get-ChildItem ../../../../artifacts | ForEach-Object { Get-FileHash $_.FullName -Algorithm SHA256 }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: revo-ueli-editions
+          path: artifacts/*
+          if-no-files-found: error

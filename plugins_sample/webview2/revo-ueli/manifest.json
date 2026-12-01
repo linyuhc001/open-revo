@@ -1,0 +1,26 @@
+{
+  "author": "Community",
+  "description": "主页内嵌 WebView2 搜索面板：搜索应用 / 文件 / 文本文档内容。输入即过滤，回车打开。伴随服务端口可自定义，随面板按需启停。",
+  "entry": "index.html",
+  "id": "revo-ueli",
+  "min_host_version": "0.9.4",
+  "name": "Revo Ueli",
+  "permissions": [
+    "storage"
+  ],
+  "plugin_type": "tab",
+  "service": {
+    "args": [
+      "--serve",
+      "--port",
+      "19112"
+    ],
+    "auto_start": true,
+    "auto_stop": true,
+    "elevated": false,
+    "executable": "sidecar/revo-ueli-service.exe",
+    "health_url": "http://127.0.0.1:19112/api/health",
+    "port": 19112
+  },
+  "version": "1.2.0"
+}
