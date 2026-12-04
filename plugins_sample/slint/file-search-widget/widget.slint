@@ -35,7 +35,11 @@ export component MainWindow inherits Window {
             background: #111827;
             // Drag handle: declared first so the close button below stays on top.
             TouchArea {
-                pressed => { root.drag_requested(); }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        root.drag_requested();
+                    }
+                }
             }
             HorizontalLayout {
                 padding-left: 12px;
@@ -116,7 +120,7 @@ export component MainWindow inherits Window {
         }
 
         Flickable {
-            viewport-height: 900px;
+            content-height: 900px;
             VerticalLayout {
                 for title[idx] in root.result-titles : Rectangle {
                     height: 44px;
