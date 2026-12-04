@@ -77,25 +77,63 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
     // Drag a frameless window by sending WM_NCLBUTTONDOWN/HTCAPTION to the
     // native window. Windows then runs its own modal move loop, so the panel
     // follows the cursor without any manual coordinate tracking.
+    // IMPORTANT: LPARAM must carry the real screen cursor position. Passing 0
+    // makes the modal move loop think the drag started at (0,0) and the window
+    // never follows the mouse (or jumps to the screen corner).
     let _ = instance.set_callback("drag_requested", |_args: &[slint_interpreter::Value]| {
         #[cfg(target_os = "windows")]
         {
-            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+            use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
             use windows::Win32::UI::WindowsAndMessaging::{
-                SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
+                GetCursorPos, SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
             };
             let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
             if let Some(raw) = hwnd_raw {
                 unsafe {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let lparam = LPARAM(((pt.x as isize) & 0xffff) | (((pt.y as isize) & 0xffff) << 16));
                     let _ = SendMessageW(
                         HWND(raw as *mut _),
                         WM_NCLBUTTONDOWN,
                         WPARAM(HTCAPTION as usize),
-                        LPARAM(0),
+                        lparam,
                     );
                 }
             }
         }
+        slint_interpreter::Value::Void
+    });
+
+    // Runtime always-on-top toggle driven by the "顶" lock button in the title bar.
+    let _ = instance.set_callback("pin_changed", |args: &[slint_interpreter::Value]| {
+        let pinned = args
+            .get(0)
+            .and_then(|v| match v {
+                slint_interpreter::Value::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(false);
+        #[cfg(target_os = "windows")]
+        {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+            };
+            let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
+            if let Some(raw) = hwnd_raw {
+                unsafe {
+                    let insert_after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                    let _ = SetWindowPos(
+                        HWND(raw as *mut _),
+                        insert_after,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE,
+                    );
+                }
+            }
+        }
+        let _ = pinned;
         slint_interpreter::Value::Void
     });
 }

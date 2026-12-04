@@ -1,5 +1,5 @@
 // Slint launcher widget for the file-search companion service.
-// The interpreter has no network stack: input/open/close/drag callbacks are
+// The interpreter has no network stack: input/open/close/drag/pin callbacks are
 // emitted as JSON lines on stdout and the host performs the HTTP / Win32 calls.
 
 export component MainWindow inherits Window {
@@ -7,21 +7,24 @@ export component MainWindow inherits Window {
     height: 460px;
     title: "文件搜索挂件";
     no-frame: true;
-    always-on-top: true;
+    // Start unfrozen: the pin button in the title bar turns always-on-top on.
+    always-on-top: false;
     background: #0b1120;
     forward-focus: searchInput;
 
     in-out property <[string]> result-titles: [];
     in-out property <[string]> result_paths: [];
     in-out property <[string]> result-snippets: [];
-    in-out property <string> status_text: "输入关键词搜索应用与文件";
+    in-out property <string> status_text: "输入关键词搜索应用、文件与文本文档";
     in-out property <string> query: "";
+    in-out property <bool> pinned: false;
 
     callback search_changed(string);
     callback open_requested(string);
     callback close_requested();
     callback focus_input();
     callback drag_requested();
+    callback pin_changed(bool);
 
     focus_input => { searchInput.focus(); }
 
@@ -33,39 +36,75 @@ export component MainWindow inherits Window {
             height: 34px;
             border-radius: 8px;
             background: #111827;
-            // Drag handle: declared first so the close button below stays on top.
+
+            Text {
+                x: 12px;
+                y: 0px;
+                width: 160px;
+                height: 34px;
+                text: "文件搜索";
+                color: #38bdf8;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            // Always-on-top lock. Lit cyan while pinned, dim otherwise.
+            Rectangle {
+                x: root.width - 68px;
+                y: 6px;
+                width: 24px;
+                height: 22px;
+                border-radius: 4px;
+                background: root.pinned ? #0e7490 : #334155;
+                TouchArea {
+                    clicked => {
+                        root.pinned = !root.pinned;
+                        root.pin_changed(root.pinned);
+                    }
+                }
+                Text {
+                    text: "顶";
+                    color: root.pinned ? #e0f2fe : #94a3b8;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Close the whole widget.
+            Rectangle {
+                x: root.width - 38px;
+                y: 6px;
+                width: 24px;
+                height: 22px;
+                border-radius: 4px;
+                background: #7f1d1d;
+                TouchArea {
+                    clicked => { root.close_requested(); }
+                }
+                Text {
+                    // ASCII X: the U+2715 glyph was missing from the Slint font.
+                    text: "X";
+                    color: #fee2e2;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Drag handle declared last so it sits on top of the title text,
+            // but its width stops before the two buttons on the right so those
+            // keep receiving their own clicks.
             TouchArea {
+                x: 0px;
+                y: 0px;
+                width: root.width - 80px;
+                height: 34px;
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
                         root.drag_requested();
-                    }
-                }
-            }
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 10px;
-                alignment: space-between;
-                Text {
-                    text: "文件搜索";
-                    color: #38bdf8;
-                    font-size: 13px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 4px;
-                    background: #1f2937;
-                    TouchArea {
-                        clicked => { root.close_requested(); }
-                    }
-                    Text {
-                        text: "✕";
-                        color: #94a3b8;
-                        font-size: 11px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
                     }
                 }
             }
@@ -94,7 +133,7 @@ export component MainWindow inherits Window {
                     width: 20px;
                     height: 20px;
                     border-radius: 10px;
-                    background: #1f2937;
+                    background: #334155;
                     TouchArea {
                         clicked => {
                             root.query = "";
@@ -103,9 +142,11 @@ export component MainWindow inherits Window {
                         }
                     }
                     Text {
-                        text: "✕";
-                        color: #94a3b8;
-                        font-size: 10px;
+                        // ASCII x for the same missing-glyph reason.
+                        text: "x";
+                        color: #cbd5e1;
+                        font-size: 12px;
+                        font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }

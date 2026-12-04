@@ -17,7 +17,7 @@
       "resizable": true,
       "decorations": false,
       "transparent": false,
-      "always_on_top": true,
+      "always_on_top": false,
       "skip_taskbar": true
     }
   },
