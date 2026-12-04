@@ -177,6 +177,38 @@ pub fn launch_slint_widget(id: &str) -> Result<(), String> {
                                                 });
                                             }
                                         }
+                                        Some("context") => {
+                                            // Right-click menu: popup on the host thread would
+                                            // block the stdout reader, so do it in a worker.
+                                            let path = val.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                            let pid = plugin_id.clone();
+                                            std::thread::spawn(move || {
+                                                let Some(action) = show_result_context_menu(&path) else { return; };
+                                                if action == "copy-path" || action == "copy-name" {
+                                                    let text = if action == "copy-path" {
+                                                        path.clone()
+                                                    } else {
+                                                        std::path::Path::new(&path)
+                                                            .file_name()
+                                                            .map(|n| n.to_string_lossy().to_string())
+                                                            .unwrap_or_else(|| path.clone())
+                                                    };
+                                                    let _ = crate::commands::market_cmd::write_clipboard(text);
+                                                    return;
+                                                }
+                                                let Some(port) = crate::system::plugin_service::service_port(&pid) else { return; };
+                                                let (verb, reveal) = match action {
+                                                    "openas" => ("openas", false),
+                                                    "folder" => ("open", true),
+                                                    _ => ("open", false),
+                                                };
+                                                let url = format!("http://127.0.0.1:{}/api/open", port);
+                                                let body = serde_json::json!({
+                                                    "path": path, "reveal": reveal, "verb": verb
+                                                });
+                                                let _ = ureq::post(&url).send_json(&body);
+                                            });
+                                        }
                                         Some("hide") | Some("close") => {
                                             // Closing truly terminates the widget process.
                                             let pid = plugin_id.clone();
@@ -352,6 +384,62 @@ pub fn hide_slint_embedded() {
         crate::log_info!("PLUGINS", "Terminated active Slint embedded child process");
     }
 }
+
+/// Show a native Win32 context menu for a search result at the real cursor
+/// position, mirroring the webview2 panel: open / open-with / reveal / copy.
+/// Actions are delegated to the sidecar's /api/open so verb/reveal handling
+/// (and the background ShellExecute that avoids WPS DDE stalls) stays in one
+/// place. Returns the chosen action string, or None if dismissed.
+#[cfg(target_os = "windows")]
+fn show_result_context_menu(path: &str) -> Option<&'static str> {
+    use windows::core::{PCWSTR, w};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, TrackPopupMenu,
+        MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
+    };
+    use windows::Win32::Foundation::POINT;
+
+    const CMD_OPEN: u16 = 1;
+    const CMD_OPEN_WITH: u16 = 2;
+    const CMD_FOLDER: u16 = 3;
+    const CMD_COPY_PATH: u16 = 4;
+    const CMD_COPY_NAME: u16 = 5;
+
+    unsafe {
+        let hmenu = CreatePopupMenu().ok()?;
+        let _ = AppendMenuW(hmenu, MF_STRING, CMD_OPEN as usize, w!("打开"));
+        let _ = AppendMenuW(hmenu, MF_STRING, CMD_OPEN_WITH as usize, w!("打开方式…"));
+        let _ = AppendMenuW(hmenu, MF_STRING, CMD_FOLDER as usize, w!("打开所在文件夹"));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(hmenu, MF_STRING, CMD_COPY_PATH as usize, w!("复制路径"));
+        let _ = AppendMenuW(hmenu, MF_STRING, CMD_COPY_NAME as usize, w!("复制名称"));
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        // TPM_RETURNCMD makes TrackPopupMenu return the picked command id
+        // directly instead of posting WM_COMMAND to the owner window.
+        let picked = TrackPopupMenu(
+            hmenu,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+            pt.x, pt.y, 0,
+            windows::Win32::Foundation::HWND::default(),
+            None,
+        );
+        let _ = DestroyMenu(hmenu);
+
+        match picked.0 as u16 {
+            CMD_OPEN => Some("open"),
+            CMD_OPEN_WITH => Some("openas"),
+            CMD_FOLDER => Some("folder"),
+            CMD_COPY_PATH => Some("copy-path"),
+            CMD_COPY_NAME => Some("copy-name"),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_result_context_menu(_path: &str) -> Option<&'static str> { None }
 
 /// Determine whether the Tab view (embedded in host dashboard) should render using Slint
 pub fn is_slint_tab(pid: &str) -> bool {

@@ -77,6 +77,28 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
         slint_interpreter::Value::Void
     });
 
+    // Right-click on a result row. The host pops a native Win32 menu at the
+    // real cursor position and performs the chosen action (open / open-as /
+    // reveal / copy path / copy name), mirroring the webview2 panel.
+    let _ = instance.set_callback("context_requested", |args: &[slint_interpreter::Value]| {
+        let index = args
+            .get(0)
+            .and_then(|v| match v {
+                slint_interpreter::Value::Number(n) => Some(*n as i64),
+                _ => None,
+            })
+            .unwrap_or(-1);
+        let path = args
+            .get(1)
+            .and_then(|v| match v {
+                slint_interpreter::Value::String(s) => Some(s.as_str().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        println!("{}", serde_json::json!({"event": "context", "index": index, "path": path}));
+        slint_interpreter::Value::Void
+    });
+
     // Manual drag for the frameless widget.
     // WM_NCLBUTTONDOWN/HTCAPTION (the usual trick) is unreliable here: the
     // winit event loop owns the mouse capture, so Windows' modal move loop
@@ -105,47 +127,37 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
         slint_interpreter::Value::Void
     });
 
-    let _ = instance.set_callback("drag_move", |args: &[slint_interpreter::Value]| {
-        let dx = args
-            .get(0)
-            .and_then(|v| match v {
-                slint_interpreter::Value::Number(n) => Some(*n as f32),
-                _ => None,
-            })
-            .unwrap_or(0.0);
-        let dy = args
-            .get(1)
-            .and_then(|v| match v {
-                slint_interpreter::Value::Number(n) => Some(*n as f32),
-                _ => None,
-            })
-            .unwrap_or(0.0);
+    let _ = instance.set_callback("drag_move", |_args: &[slint_interpreter::Value]| {
+        // Ignore the (dx, dy) from Slint: those are LOGICAL pixels, while
+        // SetWindowPos works in PHYSICAL screen pixels. On a HiDPI display the
+        // two differ by the DPI scale, so applying them 1:1 makes the window
+        // lag behind the cursor. Instead read the cursor's physical position
+        // directly and move by (cursor_now - cursor_at_press), both in the
+        // same physical coordinate space as the recorded window origin.
         #[cfg(target_os = "windows")]
         {
-            use windows::Win32::Foundation::HWND;
+            use windows::Win32::Foundation::{HWND, POINT};
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                GetCursorPos, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
             };
             let origin = *DRAG_ORIGIN.lock().unwrap();
             let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
-            if let (Some((win_x, win_y, _cur_x, _cur_y)), Some(raw)) = (origin, hwnd_raw) {
-                // TouchArea mouse-x/y are already in the window's logical
-                // coordinate space and match its physical pixels at 100% DPI,
-                // which is the widget's normal case. Keep it 1:1 to avoid
-                // pulling in the HiDpi Win32 feature just for a scale factor.
-                let nx = win_x + dx.round() as i32;
-                let ny = win_y + dy.round() as i32;
+            if let (Some((win_x, win_y, cur_x, cur_y)), Some(raw)) = (origin, hwnd_raw) {
                 unsafe {
-                    let _ = SetWindowPos(
-                        HWND(raw as *mut _),
-                        None,
-                        nx, ny, 0, 0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+                    let mut pt = POINT::default();
+                    if GetCursorPos(&mut pt).is_ok() {
+                        let nx = win_x + (pt.x - cur_x);
+                        let ny = win_y + (pt.y - cur_y);
+                        let _ = SetWindowPos(
+                            HWND(raw as *mut _),
+                            None,
+                            nx, ny, 0, 0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
                 }
             }
         }
-        let _ = (dx, dy);
         slint_interpreter::Value::Void
     });
 

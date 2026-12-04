@@ -21,6 +21,7 @@ export component MainWindow inherits Window {
     in-out property <length> drag-origin-x;
     in-out property <length> drag-origin-y;
     in-out property <bool> dragging: false;
+    in-out property <int> selected-index: -1;
 
     callback search_changed(string);
     callback open_requested(string);
@@ -29,6 +30,9 @@ export component MainWindow inherits Window {
     callback drag_requested();
     callback drag_move(length, length);
     callback pin_changed(bool);
+    // Right-click on a result row: the host shows a native context menu at
+    // the real cursor position and performs the chosen action.
+    callback context_requested(int, string);
 
     focus_input => { searchInput.focus(); }
 
@@ -180,9 +184,20 @@ export component MainWindow inherits Window {
                 for title[idx] in root.result-titles : Rectangle {
                     height: 44px;
                     border-radius: 6px;
-                    background: #111827;
-                    TouchArea {
-                        clicked => { root.open_requested(root.result_paths[idx]); }
+                    // Selected row is highlighted like the webview2 panel.
+                    background: root.selected-index == idx ? #1e3a5f : #111827;
+                    rowArea := TouchArea {
+                        // Single click selects only.
+                        clicked => { root.selected-index = idx; }
+                        // Double click opens the item.
+                        double-clicked => { root.open_requested(root.result_paths[idx]); }
+                        // Right click: host pops a native menu at the cursor.
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                root.selected-index = idx;
+                                root.context_requested(idx, root.result_paths[idx]);
+                            }
+                        }
                     }
                     VerticalLayout {
                         padding-left: 10px;
