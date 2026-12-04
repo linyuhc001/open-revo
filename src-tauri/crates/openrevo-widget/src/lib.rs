@@ -73,6 +73,31 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
         println!("{}", serde_json::json!({"event": "close"}));
         slint_interpreter::Value::Void
     });
+
+    // Drag a frameless window by sending WM_NCLBUTTONDOWN/HTCAPTION to the
+    // native window. Windows then runs its own modal move loop, so the panel
+    // follows the cursor without any manual coordinate tracking.
+    let _ = instance.set_callback("drag_requested", |_args: &[slint_interpreter::Value]| {
+        #[cfg(target_os = "windows")]
+        {
+            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
+            };
+            let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
+            if let Some(raw) = hwnd_raw {
+                unsafe {
+                    let _ = SendMessageW(
+                        HWND(raw as *mut _),
+                        WM_NCLBUTTONDOWN,
+                        WPARAM(HTCAPTION as usize),
+                        LPARAM(0),
+                    );
+                }
+            }
+        }
+        slint_interpreter::Value::Void
+    });
 }
 
 #[cfg(target_os = "windows")]

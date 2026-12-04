@@ -16,7 +16,7 @@
       "height": 460,
       "resizable": true,
       "decorations": false,
-      "transparent": true,
+      "transparent": false,
       "always_on_top": true,
       "skip_taskbar": true
     }
@@ -25,14 +25,14 @@
     "args": [
       "--serve",
       "--port",
-      "19114"
+      "19112"
     ],
     "auto_start": true,
     "auto_stop": true,
     "elevated": false,
     "executable": "sidecar/file-search-service.exe",
-    "health_url": "http://127.0.0.1:19114/api/health",
-    "port": 19114
+    "health_url": "http://127.0.0.1:19112/api/health",
+    "port": 19112
   },
   "shortcuts": [
     {

@@ -1,6 +1,6 @@
 // Slint launcher widget for the file-search companion service.
-// The interpreter has no network stack: input/open/close callbacks are emitted
-// as JSON lines on stdout and the host performs the HTTP calls.
+// The interpreter has no network stack: input/open/close/drag callbacks are
+// emitted as JSON lines on stdout and the host performs the HTTP / Win32 calls.
 
 export component MainWindow inherits Window {
     width: 620px;
@@ -8,7 +8,7 @@ export component MainWindow inherits Window {
     title: "文件搜索挂件";
     no-frame: true;
     always-on-top: true;
-    background: transparent;
+    background: #0b1120;
     forward-focus: searchInput;
 
     in-out property <[string]> result-titles: [];
@@ -21,6 +21,7 @@ export component MainWindow inherits Window {
     callback open_requested(string);
     callback close_requested();
     callback focus_input();
+    callback drag_requested();
 
     focus_input => { searchInput.focus(); }
 
@@ -31,7 +32,11 @@ export component MainWindow inherits Window {
         Rectangle {
             height: 34px;
             border-radius: 8px;
-            background: #111827ee;
+            background: #111827;
+            // Drag handle: declared first so the close button below stays on top.
+            TouchArea {
+                pressed => { root.drag_requested(); }
+            }
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 10px;
@@ -65,7 +70,7 @@ export component MainWindow inherits Window {
         Rectangle {
             height: 42px;
             border-radius: 8px;
-            background: #0f172aee;
+            background: #0f172a;
             border-width: 1px;
             border-color: #334155;
             HorizontalLayout {
@@ -73,12 +78,33 @@ export component MainWindow inherits Window {
                 padding-right: 12px;
                 padding-top: 8px;
                 padding-bottom: 8px;
+                spacing: 8px;
                 searchInput := TextInput {
                     text <=> root.query;
                     color: #e2e8f0;
                     font-size: 13px;
                     vertical-alignment: center;
                     edited => { root.search_changed(root.query); }
+                }
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: #1f2937;
+                    TouchArea {
+                        clicked => {
+                            root.query = "";
+                            root.search_changed("");
+                            searchInput.focus();
+                        }
+                    }
+                    Text {
+                        text: "✕";
+                        color: #94a3b8;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
@@ -95,7 +121,7 @@ export component MainWindow inherits Window {
                 for title[idx] in root.result-titles : Rectangle {
                     height: 44px;
                     border-radius: 6px;
-                    background: #101827cc;
+                    background: #111827;
                     TouchArea {
                         clicked => { root.open_requested(root.result_paths[idx]); }
                     }

@@ -87,6 +87,9 @@ pub fn launch_slint_widget(id: &str) -> Result<(), String> {
                     .name(format!("slint-widget-stdout-{}", id))
                     .spawn(move || {
                         let reader = BufReader::new(stdout);
+                        // Monotonic generation for search debouncing: only the
+                        // newest query wins after the settle delay.
+                        let search_gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
                         for line_res in reader.lines() {
                             if let Ok(line) = line_res {
                                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
@@ -102,7 +105,17 @@ pub fn launch_slint_widget(id: &str) -> Result<(), String> {
                                         Some("search") => {
                                             let query = val.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
                                             let pid = plugin_id.clone();
+                                            // Debounce: wait for typing to settle before hitting the
+                                            // search API. An older pending query sees a newer
+                                            // generation and drops itself, so only the final
+                                            // keystroke performs a request.
+                                            let gen = search_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                            let gen_guard = search_gen.clone();
                                             std::thread::spawn(move || {
+                                                std::thread::sleep(std::time::Duration::from_millis(160));
+                                                if gen_guard.load(std::sync::atomic::Ordering::SeqCst) != gen {
+                                                    return;
+                                                }
                                                 let Some(port) = crate::system::plugin_service::service_port(&pid) else {
                                                     send_slint_widget_message(&pid, serde_json::json!({
                                                         "action": "results",
@@ -701,7 +714,18 @@ pub fn handle(action: &str, val: &serde_json::Value, app: Option<&AppHandle>) ->
                     if running {
                         close_slint_widget(pid);
                     } else {
-                        wake_plugin_service(pid);
+                        // Make sure the companion service is really up before
+                        // the widget starts issuing search requests. A bare
+                        // /api/wake does nothing on a cold start.
+                        let target = pid.to_string();
+                        std::thread::spawn(move || {
+                            let status = crate::system::plugin_service::get_service_status(&target);
+                            if status.status != "running" {
+                                let _ = crate::system::plugin_service::start_service(&target);
+                            } else {
+                                wake_plugin_service(&target);
+                            }
+                        });
                         let _ = launch_slint_widget(pid);
                     }
                 } else {
