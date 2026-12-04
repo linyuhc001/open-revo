@@ -123,8 +123,9 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
         #[cfg(target_os = "windows")]
         {
             use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::HiDpi::GetDpiForWindow;
             use windows::Win32::UI::WindowsAndMessaging::{
-                GetDpiForWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
             };
             let origin = *DRAG_ORIGIN.lock().unwrap();
             let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
