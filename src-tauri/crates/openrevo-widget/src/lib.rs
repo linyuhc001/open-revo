@@ -26,6 +26,9 @@ static LATEST_TELEMETRY: OnceLock<Mutex<Option<serde_json::Value>>> = OnceLock::
 static IS_CLICK_THROUGH_LOCKED: AtomicBool = AtomicBool::new(false);
 static CTRL_PREVIEW_TEMP_UNLOCKED: AtomicBool = AtomicBool::new(false);
 static RECORDED_HWND: Mutex<Option<isize>> = Mutex::new(None);
+// Screen position of the window and cursor when a manual drag begins.
+// (window_x, window_y, cursor_x, cursor_y)
+static DRAG_ORIGIN: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 
 pub fn get_latest_telemetry() -> &'static Mutex<Option<serde_json::Value>> {
     LATEST_TELEMETRY.get_or_init(|| Mutex::new(None))
@@ -74,34 +77,76 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
         slint_interpreter::Value::Void
     });
 
-    // Drag a frameless window by sending WM_NCLBUTTONDOWN/HTCAPTION to the
-    // native window. Windows then runs its own modal move loop, so the panel
-    // follows the cursor without any manual coordinate tracking.
-    // IMPORTANT: LPARAM must carry the real screen cursor position. Passing 0
-    // makes the modal move loop think the drag started at (0,0) and the window
-    // never follows the mouse (or jumps to the screen corner).
+    // Manual drag for the frameless widget.
+    // WM_NCLBUTTONDOWN/HTCAPTION (the usual trick) is unreliable here: the
+    // winit event loop owns the mouse capture, so Windows' modal move loop
+    // never sees the mouse moves. Instead we record the window + cursor
+    // screen positions on press and move the window directly on each
+    // `drag-move(dx, dy)` emitted by the Slint TouchArea.
     let _ = instance.set_callback("drag_requested", |_args: &[slint_interpreter::Value]| {
         #[cfg(target_os = "windows")]
         {
-            use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetCursorPos, SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
-            };
+            use windows::Win32::Foundation::{HWND, POINT, RECT};
+            use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
             let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
             if let Some(raw) = hwnd_raw {
                 unsafe {
+                    let mut rect = RECT::default();
                     let mut pt = POINT::default();
-                    let _ = GetCursorPos(&mut pt);
-                    let lparam = LPARAM(((pt.x as isize) & 0xffff) | (((pt.y as isize) & 0xffff) << 16));
-                    let _ = SendMessageW(
-                        HWND(raw as *mut _),
-                        WM_NCLBUTTONDOWN,
-                        WPARAM(HTCAPTION as usize),
-                        lparam,
+                    if GetWindowRect(HWND(raw as *mut _), &mut rect).is_ok()
+                        && GetCursorPos(&mut pt).is_ok()
+                    {
+                        *DRAG_ORIGIN.lock().unwrap() =
+                            Some((rect.left, rect.top, pt.x, pt.y));
+                    }
+                }
+            }
+        }
+        slint_interpreter::Value::Void
+    });
+
+    let _ = instance.set_callback("drag_move", |args: &[slint_interpreter::Value]| {
+        let dx = args
+            .get(0)
+            .and_then(|v| match v {
+                slint_interpreter::Value::Number(n) => Some(*n as f32),
+                _ => None,
+            })
+            .unwrap_or(0.0);
+        let dy = args
+            .get(1)
+            .and_then(|v| match v {
+                slint_interpreter::Value::Number(n) => Some(*n as f32),
+                _ => None,
+            })
+            .unwrap_or(0.0);
+        #[cfg(target_os = "windows")]
+        {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetDpiForWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+            };
+            let origin = *DRAG_ORIGIN.lock().unwrap();
+            let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
+            if let (Some((win_x, win_y, _cur_x, _cur_y)), Some(raw)) = (origin, hwnd_raw) {
+                let hwnd = HWND(raw as *mut _);
+                // Slint reports logical pixels; scale to physical via the
+                // window's own DPI so the panel tracks the cursor 1:1 on HiDPI.
+                unsafe {
+                    let dpi = GetDpiForWindow(hwnd);
+                    let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+                    let nx = win_x + (dx * scale).round() as i32;
+                    let ny = win_y + (dy * scale).round() as i32;
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        nx, ny, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
             }
         }
+        let _ = (dx, dy);
         slint_interpreter::Value::Void
     });
 

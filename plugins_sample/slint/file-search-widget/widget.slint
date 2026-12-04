@@ -18,12 +18,16 @@ export component MainWindow inherits Window {
     in-out property <string> status_text: "输入关键词搜索应用、文件与文本文档";
     in-out property <string> query: "";
     in-out property <bool> pinned: false;
+    in-out property <length> drag-origin-x;
+    in-out property <length> drag-origin-y;
+    in-out property <bool> dragging: false;
 
     callback search_changed(string);
     callback open_requested(string);
     callback close_requested();
     callback focus_input();
     callback drag_requested();
+    callback drag_move(length, length);
     callback pin_changed(bool);
 
     focus_input => { searchInput.focus(); }
@@ -104,7 +108,17 @@ export component MainWindow inherits Window {
                 height: 34px;
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
+                        root.dragging = true;
+                        root.drag-origin-x = event.x;
+                        root.drag-origin-y = event.y;
+                        // Still notify the host so it can grab the native window.
                         root.drag_requested();
+                    } else if (event.kind == PointerEventKind.move) {
+                        if (root.dragging) {
+                            root.drag_move(event.x - root.drag-origin-x, event.y - root.drag-origin-y);
+                        }
+                    } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                        root.dragging = false;
                     }
                 }
             }
