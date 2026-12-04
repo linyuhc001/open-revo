@@ -14,7 +14,6 @@ export component MainWindow inherits Window {
     in-out property <[string]> result-titles: [];
     in-out property <[string]> result_paths: [];
     in-out property <[string]> result-snippets: [];
-    in-out property <string> status-text: "输入关键词搜索应用与文件";
     in-out property <string> status_text: "输入关键词搜索应用与文件";
     in-out property <string> query: "";
 
@@ -76,17 +75,16 @@ export component MainWindow inherits Window {
                 padding-bottom: 8px;
                 searchInput := TextInput {
                     text <=> root.query;
-                    placeholder-text: "输入文件名或文件内容关键词…";
                     color: #e2e8f0;
                     font-size: 13px;
                     vertical-alignment: center;
-                    edited(value) => { root.search_changed(value); }
+                    edited => { root.search_changed(root.query); }
                 }
             }
         }
 
         Text {
-            text: root.status-text;
+            text: root.status_text;
             color: #64748b;
             font-size: 11px;
         }
