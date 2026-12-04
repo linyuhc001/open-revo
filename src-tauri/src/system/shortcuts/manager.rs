@@ -147,7 +147,18 @@ pub fn get_all_shortcuts() -> Vec<ShortcutBinding> {
 /// Register all shortcuts declared by a specific plugin
 pub fn load_plugin_shortcuts(plugin_id: &str, shortcuts: Vec<ShortcutBinding>) {
     crate::log_info!("SHORTCUTS", "Loading {} shortcuts for plugin '{}'", shortcuts.len(), plugin_id);
+    // A user-customized binding (same id) must win over the manifest default.
+    // init_shortcuts() runs before plugin bootstrap, but register_shortcut replaces
+    // by id — so without this, the manifest combo would silently restore itself.
+    let custom = crate::system::config::load_config().custom_shortcuts;
     for mut s in shortcuts {
+        if let Some(c) = custom.iter().find(|c| c.id == s.id) {
+            s.combo = c.combo.clone();
+            s.enabled = c.enabled;
+            s.swallow = c.swallow;
+            s.osd = c.osd;
+            crate::log_info!("SHORTCUTS", "Keeping customized combo '{}' for '{}'", s.combo, s.id);
+        }
         s.plugin_id = Some(plugin_id.to_string());
         register_shortcut(s);
     }

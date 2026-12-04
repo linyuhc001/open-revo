@@ -57,6 +57,19 @@
   .ctxmenu div:hover { background:#1e3a5f; }
   .ctxmenu .sep { height:1px; background:var(--line); margin:4px 2px; padding:0; cursor:default; }
   .item .hintkey { float:right; margin-left:8px; color:#64748b; font-size:10px; }
+  /* ---- 快捷键卡片 ---- */
+  .keycap { display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:24px; padding:0 6px; border-radius:4px; background:#1e293b; border:1px solid var(--line); border-bottom:2px solid #475569; font-size:11px; font-weight:600; color:var(--text); }
+  .keycap-lg { min-width:38px; height:38px; padding:0 12px; border-radius:8px; font-size:14px; font-weight:700; border-bottom:3px solid #475569; }
+  .keycap-plus { color:var(--dim); font-size:12px; margin:0 2px; }
+  .combo-preview { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:52px; padding:10px 12px; background:#0b1220; border:1px solid var(--line); border-radius:8px; }
+  .mod-group { display:flex; gap:6px; flex-wrap:wrap; }
+  .mod-btn.active { background:#0284c7; border-color:#0284c7; color:#fff; }
+  select { background:#0b1220; border:1px solid var(--line); color:var(--text); border-radius:7px; padding:7px 8px; outline:none; font-size:12px; }
+  select:focus { border-color:var(--accent); }
+  .conflict { margin-top:8px; padding:8px 10px; border-radius:6px; font-size:11px; line-height:1.5; }
+  .conflict.warn { background:rgba(245,158,11,.12); border:1px solid rgba(245,158,11,.35); color:#fbbf24; }
+  .conflict.info { background:rgba(99,102,241,.12); border:1px solid rgba(99,102,241,.35); color:#a5b4fc; }
+  .conflict.good { background:rgba(16,185,129,.08); border:1px solid rgba(16,185,129,.25); color:var(--ok); }
 </style>
 </head>
 <body>
@@ -73,6 +86,7 @@
     <button class="active" data-page="search">搜索</button>
     <button data-page="index">索引</button>
     <button data-page="port">端口</button>
+    <button data-page="hotkey">快捷键</button>
   </div>
 
   <!-- ===== 搜索 ===== -->
@@ -118,6 +132,43 @@
       <div class="hint" id="portHint">此端口用于本插件伴随服务；输入后自动检测占用，无冲突才能应用。服务随面板按需启停，关闭面板后自动休眠，无常驻后台。</div>
     </div>
   </div>
+
+  <!-- ===== 快捷键 ===== -->
+  <div class="page" id="page-hotkey" hidden>
+    <div class="card" style="max-width:620px">
+      <div class="label"><span>呼出/关闭文件搜索快捷键</span><span id="hotkeyCurrent"></span></div>
+      <div class="combo-preview" id="hotkeyPreview"></div>
+      <div class="conflict" id="hotkeyConflict" style="display:none"></div>
+      <div class="row" style="margin-top:12px">
+        <div class="mod-group">
+          <button type="button" class="mod-btn" data-mod="ctrl">Ctrl</button>
+          <button type="button" class="mod-btn" data-mod="alt">Alt</button>
+          <button type="button" class="mod-btn" data-mod="shift">Shift</button>
+          <button type="button" class="mod-btn" data-mod="win">Win</button>
+        </div>
+        <select id="hotkeyKey" aria-label="触发主键">
+          <optgroup label="功能键">
+            <option>F1</option><option>F2</option><option>F3</option><option>F4</option>
+            <option>F5</option><option>F6</option><option>F7</option><option>F8</option>
+            <option>F9</option><option>F10</option><option>F11</option><option>F12</option>
+          </optgroup>
+          <optgroup label="字母键">
+            <option>A</option><option>B</option><option>C</option><option>D</option><option>E</option>
+            <option>F</option><option>G</option><option>H</option><option>I</option><option>J</option>
+            <option>K</option><option>L</option><option>M</option><option>N</option><option>O</option>
+            <option>P</option><option>Q</option><option>R</option><option>S</option><option>T</option>
+            <option>U</option><option>V</option><option>W</option><option>X</option><option>Y</option><option>Z</option>
+          </optgroup>
+          <optgroup label="数字键">
+            <option>0</option><option>1</option><option>2</option><option>3</option><option>4</option>
+            <option>5</option><option>6</option><option>7</option><option>8</option><option>9</option>
+          </optgroup>
+        </select>
+        <button class="primary" id="hotkeyApply" disabled>✔ 应用</button>
+      </div>
+      <div class="hint">自定义组合键用于呼出/关闭文件搜索挂件。系统级冲突检测会提示该组合是否已被其他程序占用；被 OpenRevo 内其他功能占用时可直接置换。保存后立即生效并持久化，无需重启。</div>
+    </div>
+  </div>
 </div>
 
 <div class="ctxmenu" id="ctxmenu">
@@ -146,6 +197,12 @@ function setApiPort(p) {
 }
 function bridge() {
   return window.__OPENREVO_BRIDGE__ || (window.__TAURI__ && window.__TAURI__.core) || (window.parent && window.parent.__OPENREVO_BRIDGE__) || null;
+}
+// 调用宿主快捷键命令（与快捷键工坊同一套 bridge / invoke）
+async function hostRpc(command, args = {}) {
+  const b = bridge();
+  if (!b || typeof b.invoke !== 'function') throw new Error('宿主桥接不可用');
+  return await b.invoke(command, args);
 }
 function focusInput() {
   const el = $('q');
@@ -367,9 +424,134 @@ document.querySelector('.tabs').addEventListener('click', e => {
   $('page-search').hidden = page !== 'search';
   $('page-index').hidden = page !== 'index';
   $('page-port').hidden = page !== 'port';
+  $('page-hotkey').hidden = page !== 'hotkey';
   if (page === 'search') focusInput();
   if (page === 'index') refreshFull();
   if (page === 'port') { $('portInput').value = apiPort; $('portCurrent').textContent = `当前端口: ${apiPort}`; checkPort(); }
+  if (page === 'hotkey') initHotkey();
+});
+
+// ---------------- hotkey ----------------
+// 与 slint-widget 插件 manifest 中 toggle 快捷键保持同一 id，保存时按 id 覆盖。
+const HOTKEY_ID = 'file_search_widget_toggle';
+const HOTKEY_EVENT = 'plugin:file-search-widget:toggle';
+const hkState = { ctrl: true, alt: true, shift: false, win: false, key: 'W', free: false, loaded: false };
+let hkTimer = null;
+
+function hotkeyCombo() {
+  const parts = [];
+  if (hkState.ctrl) parts.push('Ctrl');
+  if (hkState.alt) parts.push('Alt');
+  if (hkState.shift) parts.push('Shift');
+  if (hkState.win) parts.push('Win');
+  parts.push(hkState.key);
+  return parts.join('+');
+}
+function parseCombo(combo) {
+  const parts = String(combo || '').split('+').map(s => s.trim()).filter(Boolean);
+  const st = { ctrl: false, alt: false, shift: false, win: false, key: '', free: false, loaded: true };
+  for (const p of parts) {
+    const u = p.toUpperCase();
+    if (u === 'CTRL' || u === 'CONTROL') st.ctrl = true;
+    else if (u === 'ALT' || u === 'MENU') st.alt = true;
+    else if (u === 'SHIFT') st.shift = true;
+    else if (u === 'WIN' || u === 'WINDOWS' || u === 'SUPER') st.win = true;
+    else st.key = u;
+  }
+  return st;
+}
+function renderHotkey() {
+  const parts = [];
+  if (hkState.ctrl) parts.push('Ctrl');
+  if (hkState.alt) parts.push('Alt');
+  if (hkState.shift) parts.push('Shift');
+  if (hkState.win) parts.push('Win');
+  parts.push(hkState.key);
+  $('hotkeyPreview').innerHTML = parts.length
+    ? parts.map((p, i) => (i ? '<span class="keycap-plus">+</span>' : '') + `<span class="keycap keycap-lg">${esc(p)}</span>`).join('')
+    : '<span class="hint">请选择修饰键或主键</span>';
+  document.querySelectorAll('.mod-btn').forEach(b => b.classList.toggle('active', !!hkState[b.dataset.mod]));
+  $('hotkeyKey').value = hkState.key;
+  $('hotkeyCurrent').textContent = hkState.loaded ? `当前: ${hotkeyCombo()}` : '读取中…';
+  debounceHotkeyCheck();
+}
+function hotkeyHint(text, cls) {
+  const el = $('hotkeyConflict');
+  el.style.display = 'flex';
+  el.textContent = text;
+  el.className = 'conflict' + (cls ? ' ' + cls : '');
+}
+function debounceHotkeyCheck() {
+  clearTimeout(hkTimer);
+  $('hotkeyApply').disabled = true;
+  hkTimer = setTimeout(checkHotkey, 250);
+}
+async function checkHotkey() {
+  const combo = hotkeyCombo();
+  try {
+    const res = await hostRpc('check_hotkey_conflict', { combo });
+    // 命中的是自身（当前插件的 toggle 键）时不算冲突，允许保存
+    const selfHit = res && res.openrevo_occupant && /文件搜索挂件|file.search.widget/i.test(res.openrevo_occupant);
+    if (res && res.is_third_party_occupied) {
+      hkState.free = false;
+      hotkeyHint('⚠️ 系统冲突：该组合已被 Windows 中其他程序占用，建议换一组。', 'warn');
+    } else if (res && res.openrevo_occupant && !selfHit) {
+      hkState.free = true;
+      hotkeyHint(`💡 该组合当前绑定到【${res.openrevo_occupant}】，保存后将置换到文件搜索。`, 'info');
+    } else {
+      hkState.free = true;
+      hotkeyHint('🟢 按键通畅：可安全应用到文件搜索挂件。', 'good');
+    }
+  } catch (e) {
+    hkState.free = false;
+    hotkeyHint('冲突检测失败（宿主桥接不可用？）: ' + e.message, 'warn');
+  }
+  $('hotkeyApply').disabled = !(hkState.free && hkState.loaded);
+}
+async function initHotkey() {
+  // 读取当前已注册的快捷键；读不到就用 manifest 默认值
+  let combo = 'Ctrl+Alt+W';
+  try {
+    const all = await hostRpc('get_registered_shortcuts');
+    const hit = (all || []).find(s => s.id === HOTKEY_ID);
+    if (hit && hit.combo) combo = hit.combo;
+  } catch (_) {}
+  Object.assign(hkState, parseCombo(combo));
+  renderHotkey();
+}
+document.querySelectorAll('.mod-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    const k = b.dataset.mod;
+    hkState[k] = !hkState[k];
+    renderHotkey();
+  });
+});
+$('hotkeyKey').addEventListener('change', e => { hkState.key = e.target.value; renderHotkey(); });
+$('hotkeyApply').addEventListener('click', async () => {
+  if (!hkState.free) return;
+  const combo = hotkeyCombo();
+  const btn = $('hotkeyApply');
+  btn.disabled = true;
+  try {
+    await hostRpc('register_custom_shortcut', {
+      binding: {
+        id: HOTKEY_ID,
+        name: '呼出/关闭文件搜索挂件',
+        combo,
+        action: { type: 'PluginEvent', event_name: HOTKEY_EVENT, payload: {} },
+        osd: false,
+        enabled: true,
+        swallow: true,
+        plugin_id: 'file-search-widget',
+      }
+    });
+    hkState.loaded = true;
+    $('hotkeyCurrent').textContent = `当前: ${combo}`;
+    hotkeyHint(`✅ 已应用快捷键 ${combo}，立即生效并持久化。`, 'good');
+  } catch (e) {
+    hotkeyHint('应用失败: ' + e.message, 'warn');
+    $('hotkeyApply').disabled = false;
+  }
 });
 
 // ---------------- port ----------------

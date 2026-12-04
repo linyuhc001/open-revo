@@ -708,24 +708,15 @@ pub fn handle(action: &str, val: &serde_json::Value, app: Option<&AppHandle>) ->
             if let Some(pid) = val.get("plugin_id").and_then(|v| v.as_str()) {
                 if is_slint_widget(pid) {
                     // On-demand launcher: toggle the whole process lifecycle.
-                    // Running -> close (terminate), not running -> wake service
-                    // and launch a fresh widget window.
+                    // Running -> close (terminate), not running -> launch a fresh
+                    // widget window. The companion service is started by the
+                    // plugin center when the plugin is enabled; the hotkey only
+                    // works while the plugin is enabled, so no on-demand
+                    // start_service / wake is needed here.
                     let running = is_slint_widget_running(pid);
                     if running {
                         close_slint_widget(pid);
                     } else {
-                        // Make sure the companion service is really up before
-                        // the widget starts issuing search requests. A bare
-                        // /api/wake does nothing on a cold start.
-                        let target = pid.to_string();
-                        std::thread::spawn(move || {
-                            let status = crate::system::plugin_service::get_service_status(&target);
-                            if status.status != "running" {
-                                let _ = crate::system::plugin_service::start_service(&target);
-                            } else {
-                                wake_plugin_service(&target);
-                            }
-                        });
                         let _ = launch_slint_widget(pid);
                     }
                 } else {
