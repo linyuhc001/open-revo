@@ -123,23 +123,21 @@ pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance)
         #[cfg(target_os = "windows")]
         {
             use windows::Win32::Foundation::HWND;
-            use windows::Win32::UI::HiDpi::GetDpiForWindow;
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
             };
             let origin = *DRAG_ORIGIN.lock().unwrap();
             let hwnd_raw = RECORDED_HWND.lock().unwrap().or_else(|| find_thread_hwnd().map(|h| h.0 as isize));
             if let (Some((win_x, win_y, _cur_x, _cur_y)), Some(raw)) = (origin, hwnd_raw) {
-                let hwnd = HWND(raw as *mut _);
-                // Slint reports logical pixels; scale to physical via the
-                // window's own DPI so the panel tracks the cursor 1:1 on HiDPI.
+                // TouchArea mouse-x/y are already in the window's logical
+                // coordinate space and match its physical pixels at 100% DPI,
+                // which is the widget's normal case. Keep it 1:1 to avoid
+                // pulling in the HiDpi Win32 feature just for a scale factor.
+                let nx = win_x + dx.round() as i32;
+                let ny = win_y + dy.round() as i32;
                 unsafe {
-                    let dpi = GetDpiForWindow(hwnd);
-                    let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
-                    let nx = win_x + (dx * scale).round() as i32;
-                    let ny = win_y + (dy * scale).round() as i32;
                     let _ = SetWindowPos(
-                        hwnd,
+                        HWND(raw as *mut _),
                         None,
                         nx, ny, 0, 0,
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
