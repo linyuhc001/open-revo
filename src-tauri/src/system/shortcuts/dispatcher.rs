@@ -12,9 +12,30 @@ extern "system" {
 
 static LAST_REFRESH_SWITCH: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
-/// Slint pure-daemon mode has no Tauri AppHandle. Hardware/system actions are
-/// still fully dispatched here; OSD toasts work because the OSD companion is
-/// a separate stdin-driven process. Only Tauri event emission is skipped.
+/// Launcher-style toggle events (`plugin:<id>:toggle`) must also make sure the
+/// Slint widget process exists — a plain broadcast goes nowhere when the
+/// widget was never spawned (e.g. startup restore missed it). Returns true
+/// when the event was fully handled here.
+fn ensure_slint_widget_toggle(event_name: &str, plugin_id: Option<&String>) -> bool {
+    let Some(p_id) = plugin_id else { return false };
+    if !event_name.ends_with(":toggle")
+        || !crate::system::slint_window::actions::plugins::is_slint_widget(p_id)
+    {
+        return false;
+    }
+    crate::system::slint_window::actions::plugins::handle(
+        "toggle_plugin_widget",
+        &serde_json::json!({ "plugin_id": p_id }),
+        None,
+    );
+    true
+}
+
+/// Slint pure-daemon mode has no Tauri AppHandle. This headless path still
+/// runs every hardware/system action (touchpad, fan, power mode, refresh
+/// rate, etc.); the OSD companion is a separate process driven by stdin and
+/// does not need an AppHandle, so OSD toasts work here too. Only Tauri event
+/// emissions are skipped.
 pub fn dispatch_action_headless(binding: ShortcutBinding) {
     std::thread::spawn(move || {
         dispatch_action_inner(None, binding);
@@ -27,13 +48,14 @@ pub fn dispatch_action(app: AppHandle, binding: ShortcutBinding) {
     });
 }
 
-/// Shared implementation for both the full Tauri runtime and the Slint
-/// pure-daemon (headless) mode. Only the Tauri event emissions are gated on
+/// Shared action implementation used by both the full Tauri runtime and the
+/// Slint pure-daemon (headless) mode. Hardware/system actions run
+/// unconditionally; OSD toasts go through the companion process in Slint mode
+/// (handled inside osd_window::show_*). Only Tauri event emission is gated on
 /// an AppHandle being present.
 fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
     let osd = binding.osd;
     match binding.action {
-        // 1. Toggle Fan Boost
         ShortcutAction::ToggleFanBoost => {
             let hal = crate::hal::get_hardware_driver();
             let mut cfg = crate::system::config::load_config();
@@ -54,7 +76,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 2. Cycle Power Mode (1-Office -> 2-Balance -> 3-Turbo -> 1-Office)
         ShortcutAction::CyclePowerMode => {
             let hal = crate::hal::get_hardware_driver();
             let mut cfg = crate::system::config::load_config();
@@ -87,7 +108,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 2.1 Set Power Mode directly
         ShortcutAction::SetPowerMode(target_mode) => {
             let hal = crate::hal::get_hardware_driver();
             let hw_mode = match target_mode {
@@ -114,7 +134,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 3. Toggle Refresh Rate (e.g. 60Hz <-> High Hz)
         ShortcutAction::ToggleRefreshRate => {
             {
                 let mut last = LAST_REFRESH_SWITCH.lock().unwrap();
@@ -149,7 +168,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 4. Toggle Touchpad
         ShortcutAction::ToggleTouchpad => {
             let current = crate::system::config::load_config().touchpad_enabled;
             let next = !current;
@@ -163,7 +181,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 4.1 Toggle Wi-Fi Radio
         ShortcutAction::ToggleWifi => {
             let current = crate::system::switches::radio::get_realtime_wifi_state()
                 .unwrap_or_else(|| crate::system::config::load_config().wifi_enabled);
@@ -179,7 +196,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 4.2 Toggle Screen Flip (180°)
         ShortcutAction::ToggleScreenFlip => {
             if let Ok(is_flipped) = crate::system::display::toggle_primary_display_orientation() {
                 if osd {
@@ -193,7 +209,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 5. Toggle Win Key Lock
         ShortcutAction::ToggleWinLock => {
             let current = crate::system::hooks::is_win_key_locked();
             let next = !current;
@@ -207,7 +222,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 6. Toggle Fn Key Lock
         ShortcutAction::ToggleFnLock => {
             let current = crate::system::config::load_config().fn_lock_enabled;
             let next = !current;
@@ -221,12 +235,10 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 7. Cycle Keyboard Brightness
         ShortcutAction::CycleKeyboardBrightness => {
             crate::driver::ite_lighting::cycle_keyboard_brightness();
         }
 
-        // 8. Trigger OSD Preview
         ShortcutAction::TriggerOsdPreview => {
             if let Some(app) = app {
                 crate::system::osd_window::present_osd_window(app);
@@ -239,7 +251,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 9. Volume Controls (Simulated Win32 Media Keys)
         ShortcutAction::VolumeMute => {
             simulate_win32_key(0xAD); // VK_VOLUME_MUTE
         }
@@ -250,7 +261,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             simulate_win32_key(0xAF); // VK_VOLUME_UP
         }
 
-        // 10. Turn Monitor Off (Low Power Sleep)
         ShortcutAction::MonitorOff => {
             #[cfg(target_os = "windows")]
             unsafe {
@@ -261,7 +271,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 11. Lock Workstation
         ShortcutAction::LockScreen => {
             #[cfg(target_os = "windows")]
             unsafe {
@@ -269,7 +278,6 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 12. Launch External Application or Script
         ShortcutAction::LaunchApp { path, args } => {
             if !path.trim().is_empty() {
                 let mut cmd = std::process::Command::new(&path);
@@ -280,9 +288,10 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
             }
         }
 
-        // 13. Custom Cross-Plugin Event Bus
         ShortcutAction::PluginEvent { event_name, payload } => {
-            crate::system::broadcast::broadcast_all(&event_name, &payload);
+            if !ensure_slint_widget_toggle(&event_name, binding.plugin_id.as_ref()) {
+                crate::system::broadcast::broadcast_all(&event_name, &payload);
+            }
             if let Some(ref p_id) = binding.plugin_id {
                 let plugin_topic = format!("plugin:{}:shortcut", p_id);
                 crate::system::broadcast::broadcast_all(&plugin_topic, &serde_json::json!({
@@ -291,6 +300,9 @@ fn dispatch_action_inner(app: Option<&AppHandle>, binding: ShortcutBinding) {
                     "combo": binding.combo,
                     "payload": payload.clone(),
                 }));
+                if payload.get("wake").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    crate::system::slint_window::actions::plugins::wake_plugin_service(p_id);
+                }
             }
         }
     }

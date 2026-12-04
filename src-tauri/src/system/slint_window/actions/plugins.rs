@@ -65,25 +65,8 @@ where
     f(guard.as_mut().unwrap())
 }
 
-fn register_slint_widget_telemetry(id: &str) {
-    let p_dir = crate::commands::system_cmd::find_plugin_dir(id);
-    let m_path = p_dir.join("manifest.json");
-    if let Ok(content) = std::fs::read_to_string(&m_path) {
-        if let Ok(manifest) = serde_json::from_str::<crate::commands::system_cmd::RawPluginManifest>(&content) {
-            if let Some(telemetry_cfg) = manifest.telemetry {
-                if telemetry_cfg.enabled {
-                    crate::system::telemetry::register_consumer(id, &telemetry_cfg.sensors);
-                }
-                return;
-            }
-        }
-    }
-    crate::system::telemetry::register_consumer(id, &["cpu_temp".into(), "cpu_fan_rpm".into()]);
-}
-
 pub fn launch_slint_widget(id: &str) -> Result<(), String> {
     crate::log_info!("PLUGINS", "launch_slint_widget requested for '{}'", id);
-    register_slint_widget_telemetry(id);
     let current_exe = std::env::current_exe().unwrap_or_else(|_| "open-revo.exe".into());
     let mut cmd = std::process::Command::new(current_exe);
     cmd.args(&["--slint-widget", id]);
@@ -107,18 +90,92 @@ pub fn launch_slint_widget(id: &str) -> Result<(), String> {
                         for line_res in reader.lines() {
                             if let Ok(line) = line_res {
                                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
-                                    if val.get("event").and_then(|v| v.as_str()) == Some("click_through_changed") {
-                                        if let Some(enabled) = val.get("enabled").and_then(|v| v.as_bool()) {
-                                            let mut cfg = crate::system::config::load_config();
-                                            cfg.widget_click_through.insert(plugin_id.clone(), enabled);
-                                            let _ = crate::system::config::save_config(&cfg);
-                                            crate::log_info!("PLUGINS", "Persisted click_through state for Slint widget '{}': {}", plugin_id, enabled);
+                                    match val.get("event").and_then(|v| v.as_str()) {
+                                        Some("click_through_changed") => {
+                                            if let Some(enabled) = val.get("enabled").and_then(|v| v.as_bool()) {
+                                                let mut cfg = crate::system::config::load_config();
+                                                cfg.widget_click_through.insert(plugin_id.clone(), enabled);
+                                                let _ = crate::system::config::save_config(&cfg);
+                                                crate::log_info!("PLUGINS", "Persisted click_through state for Slint widget '{}': {}", plugin_id, enabled);
+                                            }
                                         }
+                                        Some("search") => {
+                                            let query = val.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                            let pid = plugin_id.clone();
+                                            std::thread::spawn(move || {
+                                                let Some(port) = crate::system::plugin_service::service_port(&pid) else {
+                                                    send_slint_widget_message(&pid, serde_json::json!({
+                                                        "action": "results",
+                                                        "titles": [], "paths": [], "snippets": [],
+                                                        "status": "伴随服务端口未配置"
+                                                    }));
+                                                    return;
+                                                };
+                                                let url = format!(
+                                                    "http://127.0.0.1:{}/api/search?q={}&limit=20",
+                                                    port, urlencode(&query)
+                                                );
+                                                let result = ureq::get(&url)
+                                                    .timeout(std::time::Duration::from_millis(1200))
+                                                    .call();
+                                                match result {
+                                                    Ok(resp) => {
+                                                        let data: serde_json::Value = resp.into_json().unwrap_or_default();
+                                                        let items = data.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                                                        let titles: Vec<String> = items.iter().map(|i| i.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string()).collect();
+                                                        let paths: Vec<String> = items.iter().map(|i| i.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string()).collect();
+                                                        let snippets: Vec<String> = items.iter().map(|i| i.get("snippet").and_then(|v| v.as_str()).unwrap_or("").to_string()).collect();
+                                                        let status = if query.trim().is_empty() {
+                                                            "输入关键词搜索应用、文件与文本文档".to_string()
+                                                        } else if titles.is_empty() {
+                                                            "没有匹配结果".to_string()
+                                                        } else {
+                                                            format!("找到 {} 条结果", titles.len())
+                                                        };
+                                                        send_slint_widget_message(&pid, serde_json::json!({
+                                                            "action": "results",
+                                                            "titles": titles,
+                                                            "paths": paths,
+                                                            "snippets": snippets,
+                                                            "status": status
+                                                        }));
+                                                    }
+                                                    Err(e) => {
+                                                        send_slint_widget_message(&pid, serde_json::json!({
+                                                            "action": "results",
+                                                            "titles": [], "paths": [], "snippets": [],
+                                                            "status": format!("搜索服务未响应: {}", e)
+                                                        }));
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        Some("open") => {
+                                            let path = val.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                            if !path.is_empty() {
+                                                std::thread::spawn(move || {
+                                                    #[cfg(windows)]
+                                                    {
+                                                        let _ = std::process::Command::new("cmd")
+                                                            .args(["/c", "start", "", &path])
+                                                            .spawn();
+                                                    }
+                                                    let _ = path;
+                                                });
+                                            }
+                                        }
+                                        Some("hide") | Some("close") => {
+                                            // Closing truly terminates the widget process.
+                                            let pid = plugin_id.clone();
+                                            std::thread::spawn(move || {
+                                                close_slint_widget(&pid);
+                                            });
+                                        }
+                                        _ => {}
                                     }
                                 }
                             }
                         }
-                        crate::system::telemetry::unregister_consumer(&plugin_id);
                     })
                     .ok();
             }
@@ -133,7 +190,6 @@ pub fn launch_slint_widget(id: &str) -> Result<(), String> {
             Ok(())
         }
         Err(e) => {
-            crate::system::telemetry::unregister_consumer(id);
             let err_msg = format!("Failed to spawn Slint widget child for '{}': {:?}", id, e);
             crate::log_error!("PLUGINS", "{}", err_msg);
             Err(err_msg)
@@ -141,9 +197,20 @@ pub fn launch_slint_widget(id: &str) -> Result<(), String> {
     }
 }
 
+/// Ensure the Slint widget child process is actually alive. A stale stdin
+/// entry can survive after the child exits (e.g. crash or job cleanup), which
+/// makes hotkey toggles write into a dead pipe. Kills stale state and relaunches.
+/// Returns true when the widget child process is currently alive.
+pub fn is_slint_widget_running(id: &str) -> bool {
+    with_active_slint_widgets(|widgets| {
+        widgets.get_mut(id)
+            .map(|c| c.try_wait().map(|s| s.is_none()).unwrap_or(false))
+            .unwrap_or(false)
+    })
+}
+
 pub fn close_slint_widget(id: &str) {
     crate::log_info!("PLUGINS", "close_slint_widget requested for '{}'", id);
-    crate::system::telemetry::unregister_consumer(id);
     ACTIVE_SLINT_WIDGET_STDIN.lock().remove(id);
     with_active_slint_widgets(|widgets| {
         if let Some(mut child) = widgets.remove(id) {
@@ -159,7 +226,6 @@ pub fn terminate_all_slint_processes() {
     hide_slint_embedded();
     with_active_slint_widgets(|widgets| {
         for (id, mut child) in widgets.drain() {
-            crate::system::telemetry::unregister_consumer(&id);
             let _ = child.kill();
             let _ = child.wait();
             crate::log_info!("PLUGINS", "Killed Slint widget process for '{}'", id);
@@ -182,7 +248,6 @@ pub fn broadcast_telemetry_to_slint_widgets(state: &crate::commands::system_cmd:
     map.retain(|pid, stdin| {
         if let Err(e) = stdin.write_all(bytes).and_then(|_| stdin.flush()) {
             crate::log_warn!("PLUGINS", "Failed to send telemetry to Slint widget '{}': {:?}", pid, e);
-            crate::system::telemetry::unregister_consumer(pid);
             false
         } else {
             true
@@ -217,6 +282,52 @@ pub fn send_slint_widget_click_through(plugin_id: &str, enable: bool) {
         });
         let line = format!("{}\n", payload);
         let _ = stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush());
+    }
+}
+
+/// Send an arbitrary JSON control message to one Slint widget subprocess.
+pub fn send_slint_widget_message(plugin_id: &str, value: serde_json::Value) {
+    let mut map = ACTIVE_SLINT_WIDGET_STDIN.lock();
+    if let Some(stdin) = map.get_mut(plugin_id) {
+        let line = format!("{}\n", value);
+        let _ = stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush());
+    }
+}
+
+/// Send an arbitrary JSON control message to every active Slint widget.
+/// Used by the global shortcut bus: the widget itself decides whether the
+/// event name belongs to it.
+pub fn send_slint_widget_broadcast(value: serde_json::Value) {
+    let mut map = ACTIVE_SLINT_WIDGET_STDIN.lock();
+    if map.is_empty() {
+        return;
+    }
+    let line = format!("{}\n", value).into_bytes();
+    map.retain(|_id, stdin| stdin.write_all(&line).and_then(|_| stdin.flush()).is_ok());
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// Wake a plugin sidecar without starting a cold process. Uses the port
+/// declared in manifest.json, which the sidecar itself rewrites on port change.
+pub fn wake_plugin_service(plugin_id: &str) {
+    if let Some(port) = crate::system::plugin_service::service_port(plugin_id) {
+        let url = format!("http://127.0.0.1:{}/api/wake", port);
+        std::thread::spawn(move || {
+            let _ = ureq::get(&url).timeout(std::time::Duration::from_millis(800)).call();
+        });
     }
 }
 
@@ -576,6 +687,25 @@ pub fn handle(action: &str, val: &serde_json::Value, app: Option<&AppHandle>) ->
                             }
                         }
                     }
+                }
+            }
+            true
+        }
+        "toggle_plugin_widget" => {
+            if let Some(pid) = val.get("plugin_id").and_then(|v| v.as_str()) {
+                if is_slint_widget(pid) {
+                    // On-demand launcher: toggle the whole process lifecycle.
+                    // Running -> close (terminate), not running -> wake service
+                    // and launch a fresh widget window.
+                    let running = is_slint_widget_running(pid);
+                    if running {
+                        close_slint_widget(pid);
+                    } else {
+                        wake_plugin_service(pid);
+                        let _ = launch_slint_widget(pid);
+                    }
+                } else {
+                    crate::system::native_wry::open_popout(pid);
                 }
             }
             true

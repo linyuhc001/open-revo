@@ -1,0 +1,54 @@
+{
+  "id": "file-search-widget",
+  "name": "文件搜索挂件（测试）",
+  "version": "0.1.0",
+  "author": "linyuhc001",
+  "description": "快捷键呼出的 Slint 原生文件搜索挂件测试版。复用文件搜索伴随服务，Ctrl+Alt+W 呼出或关闭。",
+  "type": "app",
+  "min_host_version": "0.9.9",
+  "widget": {
+    "type": "slint",
+    "entry": "widget.slint",
+    "title": "文件搜索挂件",
+    "auto_start": false,
+    "window": {
+      "width": 620,
+      "height": 460,
+      "resizable": true,
+      "decorations": false,
+      "transparent": true,
+      "always_on_top": true,
+      "skip_taskbar": true
+    }
+  },
+  "service": {
+    "args": [
+      "--serve",
+      "--port",
+      "19114"
+    ],
+    "auto_start": true,
+    "auto_stop": true,
+    "elevated": false,
+    "executable": "sidecar/file-search-service.exe",
+    "health_url": "http://127.0.0.1:19114/api/health",
+    "port": 19114
+  },
+  "shortcuts": [
+    {
+      "id": "file_search_widget_toggle",
+      "name": "呼出/关闭文件搜索挂件",
+      "combo": "Ctrl+Alt+W",
+      "action": {
+        "type": "PluginEvent",
+        "payload": {
+          "event_name": "plugin:file-search-widget:toggle",
+          "payload": {}
+        }
+      },
+      "osd": false,
+      "enabled": true,
+      "swallow": true
+    }
+  ]
+}

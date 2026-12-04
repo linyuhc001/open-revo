@@ -15,7 +15,8 @@ use windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumThreadWindows, GetWindowLongW, IsWindow, SetParent, SetWindowLongW, SetWindowPos, ShowWindow,
+    EnumChildWindows, EnumThreadWindows, GetClassNameW, GetWindowLongW, GetWindowRect, IsWindow,
+    SetParent, SetWindowLongW, SetWindowPos, ShowWindow,
     GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW,
     WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_CONTROLPARENT,
     WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
@@ -28,6 +29,50 @@ static RECORDED_HWND: Mutex<Option<isize>> = Mutex::new(None);
 
 pub fn get_latest_telemetry() -> &'static Mutex<Option<serde_json::Value>> {
     LATEST_TELEMETRY.get_or_init(|| Mutex::new(None))
+}
+
+fn string_model(values: Vec<String>) -> slint_interpreter::Value {
+    let values: Vec<slint_interpreter::Value> = values
+        .into_iter()
+        .map(|s| slint_interpreter::Value::String(s.as_str().into()))
+        .collect();
+    slint_interpreter::Value::Model(slint::ModelRc::new(
+        slint::VecModel::from(values),
+    ))
+}
+
+/// Bridge Revo Ueli widget callbacks to the host via stdout JSON lines.
+/// The host reads these in `slint_window/actions/plugins.rs` and performs the
+/// HTTP calls (Slint itself has no network stack).
+pub fn bind_revo_ueli_callbacks(instance: &slint_interpreter::ComponentInstance) {
+    let _ = instance.set_callback("search_changed", |args: &[slint_interpreter::Value]| {
+        let query = args
+            .get(0)
+            .and_then(|v| match v {
+                slint_interpreter::Value::String(s) => Some(s.as_str().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        println!("{}", serde_json::json!({"event": "search", "query": query}));
+        slint_interpreter::Value::Void
+    });
+
+    let _ = instance.set_callback("open_requested", |args: &[slint_interpreter::Value]| {
+        let path = args
+            .get(0)
+            .and_then(|v| match v {
+                slint_interpreter::Value::String(s) => Some(s.as_str().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        println!("{}", serde_json::json!({"event": "open", "path": path}));
+        slint_interpreter::Value::Void
+    });
+
+    let _ = instance.set_callback("close_requested", |_args: &[slint_interpreter::Value]| {
+        println!("{}", serde_json::json!({"event": "close"}));
+        slint_interpreter::Value::Void
+    });
 }
 
 #[cfg(target_os = "windows")]
@@ -109,10 +154,74 @@ fn inject_telemetry_properties(instance: &slint_interpreter::ComponentInstance, 
     let _ = instance.invoke("telemetry_updated", &[]);
 }
 
-fn handle_widget_ipc_message(line: &str, weak_instance: &slint::Weak<slint_interpreter::ComponentInstance>) {
+fn handle_widget_ipc_message(line: &str, plugin_id: &str, weak_instance: &slint::Weak<slint_interpreter::ComponentInstance>) {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
         let action = val.get("action").and_then(|v| v.as_str()).unwrap_or_default();
         match action {
+            "event" => {
+                let event = val.get("event").and_then(|v| v.as_str()).unwrap_or_default();
+                if event == format!("plugin:{}:toggle", plugin_id) {
+                    let weak = weak_instance.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(instance) = weak.upgrade() {
+                            let _ = instance.show();
+                            let _ = instance.invoke("focus_input", &[]);
+                            let _ = instance.invoke("focus-input", &[]);
+                        }
+                    });
+                }
+            }
+            "toggle_window" => {
+                let weak = weak_instance.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(instance) = weak.upgrade() {
+                        let _ = instance.show();
+                        let _ = instance.invoke("focus_input", &[]);
+                        let _ = instance.invoke("focus-input", &[]);
+                    }
+                });
+            }
+            "set_visible" => {
+                let visible = val.get("visible").and_then(|v| v.as_bool()).unwrap_or(true);
+                let weak = weak_instance.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(instance) = weak.upgrade() {
+                        if visible {
+                            let _ = instance.show();
+                            let _ = instance.invoke("focus_input", &[]);
+                            let _ = instance.invoke("focus-input", &[]);
+                        }
+                        // Hiding is intentionally a no-op: Slint quits its event
+                        // loop when the last window hides. The host closes the
+                        // whole widget process instead.
+                    }
+                });
+            }
+            "results" => {
+                let titles: Vec<String> = val.get("titles")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let paths: Vec<String> = val.get("paths")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let snippets: Vec<String> = val.get("snippets")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let status = val.get("status").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let weak = weak_instance.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(instance) = weak.upgrade() {
+                        let _ = instance.set_property("result-titles", string_model(titles));
+                        let _ = instance.set_property("result_paths", string_model(paths));
+                        let _ = instance.set_property("result-snippets", string_model(snippets));
+                        let _ = instance.set_property("status-text", slint_interpreter::Value::String(status.as_str().into()));
+                        let _ = instance.set_property("status_text", slint_interpreter::Value::String(status.as_str().into()));
+                    }
+                });
+            }
             "telemetry" => {
                 if let Some(data) = val.get("data") {
                     *get_latest_telemetry().lock().unwrap() = Some(data.clone());
@@ -165,14 +274,71 @@ fn handle_widget_ipc_message(line: &str, weak_instance: &slint::Weak<slint_inter
     }
 }
 
+/// Find the native handle of the real Slint window.
+///
+/// The winit backend creates a hidden `Winit Thread Event Target` helper
+/// window on the same thread, and it is enumerated *before* the actual
+/// window. Picking the first window of the thread therefore returns the
+/// helper, which makes every window style (rounded corners, transparency,
+/// top-most) land on the wrong window while the visible one stays unstyled.
+/// Skip the helper and only accept a window with a real size.
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn enum_thread_wnd_proc(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
     let target = &mut *(lparam.0 as *mut Option<HWND>);
     if target.is_none() {
-        *target = Some(hwnd);
-        return windows::Win32::Foundation::BOOL(0);
+        let mut class_name = [0u16; 256];
+        let len = GetClassNameW(hwnd, &mut class_name);
+        let class_str = if len > 0 {
+            String::from_utf16_lossy(&class_name[..len as usize])
+        } else {
+            String::new()
+        };
+
+        // The winit event-target helper is a 0x0 message pump window.
+        if class_str.contains("Winit") {
+            return windows::Win32::Foundation::BOOL(1);
+        }
+
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_ok() {
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width > 0 && height > 0 {
+                *target = Some(hwnd);
+                return windows::Win32::Foundation::BOOL(0);
+            }
+        }
     }
     windows::Win32::Foundation::BOOL(1)
+}
+
+/// Hide the winit `Winit Thread Event Target` helper window.
+///
+/// winit creates a 0x0 message-pump window at the screen origin to wake its
+/// event loop from other threads. It uses `WS_EX_LAYERED` so it stays
+/// invisible to the user, but Windows 11's DWM still paints a rounded border
+/// and drop shadow on it — a small ring in the top-left corner of the screen.
+/// Hiding it removes the artefact.
+#[cfg(target_os = "windows")]
+fn hide_winit_helper_window() {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, ShowWindow, SW_HIDE};
+
+        unsafe extern "system" fn hide_proc(hwnd: HWND, _lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
+            let mut class_name = [0u16; 256];
+            let len = GetClassNameW(hwnd, &mut class_name);
+            if len > 0 {
+                let class_str = String::from_utf16_lossy(&class_name[..len as usize]);
+                if class_str.contains("Winit") {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+            windows::Win32::Foundation::BOOL(1)
+        }
+
+        let tid = GetCurrentThreadId();
+        let _ = EnumThreadWindows(tid, Some(hide_proc), LPARAM(0));
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -281,9 +447,10 @@ pub fn run_widget_standalone(plugin_id: &str) {
 
     // Bind universal hardware microkernel callbacks (Raw EC, Fan Boost, Power Mode, Battery Health)
     bind_openrevo_hardware_callbacks(&instance);
+    bind_revo_ueli_callbacks(&instance);
 
     // Parse window configuration from manifest.json
-    let (always_on_top, decorations, transparent, skip_taskbar, manifest_click_through) = if let Ok(content) = std::fs::read_to_string(&manifest_path) {
+    let (always_on_top, decorations, transparent, skip_taskbar, manifest_click_through, start_hidden) = if let Ok(content) = std::fs::read_to_string(&manifest_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
             let win = val.get("widget").and_then(|w| w.get("window")).or_else(|| val.get("window"));
             let aot = win.and_then(|w| w.get("always_on_top")).and_then(|v| v.as_bool()).unwrap_or(true);
@@ -293,24 +460,58 @@ pub fn run_widget_standalone(plugin_id: &str) {
             let ct = win.and_then(|w| w.get("click_through")).and_then(|v| v.as_bool())
                 .or_else(|| val.get("click_through").and_then(|v| v.as_bool()))
                 .unwrap_or(false);
-            (aot, dec, trans, skip_tb, ct)
+            let hidden = win.and_then(|w| w.get("start_hidden")).and_then(|v| v.as_bool())
+                .or_else(|| val.get("widget").and_then(|w| w.get("start_hidden")).and_then(|v| v.as_bool()))
+                .unwrap_or(false);
+            (aot, dec, trans, skip_tb, ct, hidden)
         } else {
-            (true, false, true, true, false)
+            (true, false, true, true, false, false)
         }
     } else {
-        (true, false, true, true, false)
+        (true, false, true, true, false, false)
     };
 
     let cfg = openrevo_core::system::config::load_config();
     let initial_click_through = cfg.widget_click_through.get(plugin_id).copied().unwrap_or(manifest_click_through);
     IS_CLICK_THROUGH_LOCKED.store(initial_click_through, Ordering::SeqCst);
 
+    // On-demand launchers are shown as soon as they start. Hiding the last
+    // window would make Slint's winit backend quit the event loop (process exit),
+    // so visibility is owned by the host through process lifecycle instead.
     let _ = instance.show();
+    let _ = start_hidden; // kept for manifest compatibility; no longer hides
+
+    // Put the caret into the search field as soon as the widget appears. The
+    // focus call has to happen from inside the event loop, and the native
+    // window must be foregrounded first, otherwise the keystrokes would go to
+    // whatever window had the focus before.
+    {
+        let weak_focus = instance.as_weak();
+        let focus_timer = slint::Timer::default();
+        focus_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(120),
+            move || {
+                let weak = weak_focus.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(instance) = weak.upgrade() {
+                        let _ = instance.invoke("focus_input", &[]);
+                        let _ = instance.invoke("focus-input", &[]);
+                    }
+                });
+            },
+        );
+        // A `Timer` unregisters itself when dropped, so it has to outlive
+        // this function. The widget process is short-lived, so leaking the
+        // one-word handle is harmless.
+        std::mem::forget(focus_timer);
+    }
 
     // Start background IPC listener for stdin telemetry & control messages
     let weak_inst = instance.as_weak();
+    let plugin_id_owned = plugin_id.to_string();
     std::thread::Builder::new()
-        .name(format!("slint-widget-stdin-{}", plugin_id))
+        .name(format!("slint-widget-stdin-{}", plugin_id_owned))
         .spawn(move || {
             let stdin = std::io::stdin();
             for line_res in stdin.lock().lines() {
@@ -318,7 +519,7 @@ pub fn run_widget_standalone(plugin_id: &str) {
                     Ok(line) => {
                         let line = line.trim();
                         if !line.is_empty() {
-                            handle_widget_ipc_message(line, &weak_inst);
+                            handle_widget_ipc_message(line, &plugin_id_owned, &weak_inst);
                         }
                     }
                     Err(_) => break,
@@ -350,6 +551,8 @@ pub fn run_widget_standalone(plugin_id: &str) {
             DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         };
         use windows::Win32::UI::Controls::MARGINS;
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
         let apply_standalone_styles = move |hwnd: HWND| {
             unsafe {
@@ -399,8 +602,49 @@ pub fn run_widget_standalone(plugin_id: &str) {
                     hwnd,
                     top_flag,
                     0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
                 );
+
+                // Launch the panel in the middle of the monitor it opens on.
+                // A launcher that appears in a random corner is easy to miss.
+                {
+                    use windows::Win32::Graphics::Gdi::{
+                        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                    };
+
+                    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    let mut monitor_info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(monitor, &mut monitor_info).as_bool() {
+                        let work = monitor_info.rcWork;
+                        let mut rect = windows::Win32::Foundation::RECT::default();
+                        if GetWindowRect(hwnd, &mut rect).is_ok() {
+                            let width = rect.right - rect.left;
+                            let height = rect.bottom - rect.top;
+                            let x = work.left + (work.right - work.left - width) / 2;
+                            let y = work.top + (work.top.max(work.top) + (work.bottom - work.top - height) / 2)
+                                .min(work.bottom - height);
+                            let _ = SetWindowPos(
+                                hwnd,
+                                top_flag,
+                                x,
+                                y.max(work.top),
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                            );
+                        }
+                    }
+                }
+
+                // Take the foreground so the search field actually receives the
+                // keystrokes. A launcher window that cannot be typed into is
+                // useless, and the hotkey that spawned it already gave the
+                // process the right to do so.
+                let _ = SetForegroundWindow(hwnd);
+                let _ = SetActiveWindow(hwnd);
 
                 if initial_click_through {
                     set_click_through_internal(true);
@@ -411,6 +655,7 @@ pub fn run_widget_standalone(plugin_id: &str) {
         if let Some(hwnd) = find_thread_hwnd() {
             apply_standalone_styles(hwnd);
         }
+        hide_winit_helper_window();
 
         // Watchdog fallback (16ms & 60ms) to ensure styles take effect after initial window creation
         let timer = slint::Timer::default();
@@ -485,14 +730,16 @@ pub fn run_widget_embedded(plugin_id: &str, parent_hwnd_raw: isize, rect: (i32, 
 
     // Bind universal hardware microkernel callbacks (Raw EC, Fan Boost, Power Mode, Battery Health)
     bind_openrevo_hardware_callbacks(&instance);
+    bind_revo_ueli_callbacks(&instance);
 
     // Show instance first to trigger Winit window creation
     let _ = instance.show();
 
     // Start background IPC listener for stdin telemetry & control messages
     let weak_inst = instance.as_weak();
+    let plugin_id_owned = plugin_id.to_string();
     std::thread::Builder::new()
-        .name(format!("slint-embedded-stdin-{}", plugin_id))
+        .name(format!("slint-embedded-stdin-{}", plugin_id_owned))
         .spawn(move || {
             let stdin = std::io::stdin();
             for line_res in stdin.lock().lines() {
@@ -500,7 +747,7 @@ pub fn run_widget_embedded(plugin_id: &str, parent_hwnd_raw: isize, rect: (i32, 
                     Ok(line) => {
                         let line = line.trim();
                         if !line.is_empty() {
-                            handle_widget_ipc_message(line, &weak_inst);
+                            handle_widget_ipc_message(line, &plugin_id_owned, &weak_inst);
                         }
                     }
                     Err(_) => break,

@@ -1,0 +1,77 @@
+name: Build File Search Slint Widget
+
+on:
+  push:
+    branches: [slint-widget]
+    paths:
+      - 'plugins_sample/slint/file-search-widget/**'
+      - 'plugins_sample/webview2/file-search/sidecar/**'
+      - '.github/workflows/file-search-widget.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build file-search sidecar
+        working-directory: plugins_sample/webview2/file-search/sidecar
+        run: cargo build --release --target x86_64-pc-windows-msvc --target-dir ../../../../target/file-search-widget
+
+      - name: Validate widget.slint with the interpreter
+        shell: pwsh
+        run: |
+          $dir = "target/slint-check"
+          New-Item -ItemType Directory -Force -Path "$dir/src" | Out-Null
+          @'
+[package]
+name = "slint-check"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+slint-interpreter = "1.18"
+futures = "0.3"
+'@ | Set-Content "$dir/Cargo.toml" -Encoding utf8
+          @'
+fn main() {
+    let mut compiler = slint_interpreter::ComponentCompiler::default();
+    let result = futures::executor::block_on(
+        compiler.build_from_path("plugins_sample/slint/file-search-widget/widget.slint"),
+    );
+    match result {
+        Some(_) => println!("widget.slint OK"),
+        None => {
+            for d in compiler.diagnostics() {
+                eprintln!("{:?}", d);
+            }
+            std::process::exit(1);
+        }
+    }
+}
+'@ | Set-Content "$dir/src/main.rs" -Encoding utf8
+          cargo run --manifest-path "$dir/Cargo.toml"
+
+      - name: Assemble plugin package
+        shell: pwsh
+        run: |
+          $src = "plugins_sample/slint/file-search-widget"
+          $out = "dist/file-search-widget"
+          New-Item -ItemType Directory -Force -Path "$out/sidecar" | Out-Null
+          Copy-Item "$src/manifest.json" $out -Force
+          Copy-Item "$src/widget.slint" $out -Force
+          Copy-Item "$src/README.md" $out -Force
+          Copy-Item "target/file-search-widget/x86_64-pc-windows-msvc/release/file-search-service.exe" "$out/sidecar/" -Force
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: file-search-widget
+          path: dist/file-search-widget
+          if-no-files-found: error

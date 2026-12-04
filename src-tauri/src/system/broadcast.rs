@@ -28,5 +28,10 @@ pub fn broadcast_all(event: &str, payload: &serde_json::Value) {
         let _ = app.emit(event, payload);
     }
     crate::system::native_wry::broadcast_event(event, payload);
+    // Slint widget subprocesses communicate over stdin rather than Tauri events.
+    // Forward the same event so a global shortcut can toggle a hidden launcher.
+    crate::system::slint_window::actions::plugins::send_slint_widget_broadcast(
+        serde_json::json!({ "action": "event", "event": event, "payload": payload }),
+    );
 }
 

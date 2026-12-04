@@ -1,0 +1,123 @@
+// Slint launcher widget for the file-search companion service.
+// The interpreter has no network stack: input/open/close callbacks are emitted
+// as JSON lines on stdout and the host performs the HTTP calls.
+
+export component MainWindow inherits Window {
+    width: 620px;
+    height: 460px;
+    title: "文件搜索挂件";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    forward-focus: searchInput;
+
+    in-out property <[string]> result-titles: [];
+    in-out property <[string]> result_paths: [];
+    in-out property <[string]> result-snippets: [];
+    in-out property <string> status-text: "输入关键词搜索应用与文件";
+    in-out property <string> status_text: "输入关键词搜索应用与文件";
+    in-out property <string> query: "";
+
+    callback search_changed(string);
+    callback open_requested(string);
+    callback close_requested();
+    callback focus_input();
+
+    focus_input => { searchInput.focus(); }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        Rectangle {
+            height: 34px;
+            border-radius: 8px;
+            background: #111827ee;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                alignment: space-between;
+                Text {
+                    text: "文件搜索";
+                    color: #38bdf8;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 4px;
+                    background: #1f2937;
+                    TouchArea {
+                        clicked => { root.close_requested(); }
+                    }
+                    Text {
+                        text: "✕";
+                        color: #94a3b8;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 42px;
+            border-radius: 8px;
+            background: #0f172aee;
+            border-width: 1px;
+            border-color: #334155;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                searchInput := TextInput {
+                    text <=> root.query;
+                    placeholder-text: "输入文件名或文件内容关键词…";
+                    color: #e2e8f0;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    edited(value) => { root.search_changed(value); }
+                }
+            }
+        }
+
+        Text {
+            text: root.status-text;
+            color: #64748b;
+            font-size: 11px;
+        }
+
+        Flickable {
+            viewport-height: 900px;
+            VerticalLayout {
+                for title[idx] in root.result-titles : Rectangle {
+                    height: 44px;
+                    border-radius: 6px;
+                    background: #101827cc;
+                    TouchArea {
+                        clicked => { root.open_requested(root.result_paths[idx]); }
+                    }
+                    VerticalLayout {
+                        padding-left: 10px;
+                        padding-top: 4px;
+                        spacing: 2px;
+                        Text {
+                            text: title;
+                            color: #e2e8f0;
+                            font-size: 12px;
+                        }
+                        Text {
+                            text: root.result_paths[idx];
+                            color: #64748b;
+                            font-size: 10px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

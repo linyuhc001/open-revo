@@ -331,7 +331,13 @@ pub fn restore_active_widgets_on_boot(_app: Option<&AppHandle>) {
                             || p_dir.join("widget.slint").exists()
                             || p_type.eq_ignore_ascii_case("widget");
 
-                        if has_widget {
+                        // Plugins that declare widget.auto_start=false are launched
+                        // on demand (e.g. by a global hotkey), never on boot.
+                        let auto_start_widget = serde_json::from_str::<serde_json::Value>(&content)
+                            .ok()
+                            .and_then(|v| v.get("widget").and_then(|w| w.get("auto_start")).and_then(|b| b.as_bool()))
+                            .unwrap_or(true);
+                        if has_widget && auto_start_widget {
                             if crate::system::slint_window::actions::plugins::is_slint_widget(plugin_id) {
                                 crate::log_info!(
                                     "WIDGET",

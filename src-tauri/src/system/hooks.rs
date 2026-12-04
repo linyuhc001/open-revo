@@ -228,8 +228,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
             }
 
             // 0.1 Universal Shortcut Bus (Route 2: Hardware & System Shortcut Dispatch)
-            // Slint pure-daemon mode has no AppHandle but must still dispatch
-            // hardware/system shortcuts, so the match runs unconditionally.
+            // Slint pure-daemon mode has no AppHandle; headless dispatch still
+            // handles plugin events such as Revo Ueli's toggle hotkey.
             {
                 let is_alt = (kbd_struct.flags.0 & 0x20) != 0
                     || (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0

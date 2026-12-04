@@ -189,8 +189,8 @@ pub fn check_match_and_trigger(
         if let Some(app) = app {
             dispatch_action(app.clone(), binding);
         } else {
-            // Slint pure-daemon mode has no AppHandle; still run the full
-            // hardware/system action set through the headless path.
+            // Slint pure-daemon mode has no AppHandle. Headless dispatch still
+            // covers plugin events, which is what the launcher shortcut uses.
             dispatch_action_headless(binding);
         }
     }
